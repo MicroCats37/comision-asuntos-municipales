@@ -72,6 +72,7 @@ import { useLiquidacionGeneralDetalle } from "@/features/liquidaciones/hooks/use
 import type { LiquidacionFiltros } from "@/features/liquidaciones/hooks/useLiquidacionList";
 import { useMunicipalidades } from "@/features/liquidaciones/hooks/useMunicipalidades";
 import type { PorcentajeObraDatosOut } from "@/features/liquidaciones/schemas/liquidacion-porcentaje.schema";
+import { formatearDocumentoEntidad } from "@/features/liquidaciones/utils/entidad";
 import {
   formatPublicId,
   getTipoSlugFromCodigo,
@@ -513,9 +514,7 @@ export function RhBrowseLiquidacionesModal({
                           "—"
                         }
                         entidadDocumento={
-                          entidad
-                            ? `${entidad.tipo_documento} ${entidad.numero_documento}`
-                            : null
+                          formatearDocumentoEntidad(entidad) || null
                         }
                         proyectoNombre={
                           lg.denominacion_de_proyecto ??

@@ -7,8 +7,13 @@ const num = () => z.coerce.number();
 const uuid = () => z.string();
 
 // Inline entity schema (no id, embedded in ProyectoOutput)
+//
+// `tipo_documento` puede viajar `null`: el snapshot legacy del proyecto puede
+// no tener tipo de documento. `numero_documento` y `razon_social` sólo llegan
+// cuando la identidad está completa (si falta una, el backend expone
+// `proyecto.entidad: null`).
 export const EntidadInlineSchema = z.object({
-  tipo_documento: z.string(),
+  tipo_documento: z.string().nullish(),
   numero_documento: z.string(),
   razon_social: z.string(),
 });

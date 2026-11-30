@@ -43,6 +43,7 @@ import {
 import { withLegacyRegistroFields } from "../../../schemas/liquidacion-legacy-registro-form.schema";
 import { canEditLiquidacion } from "../../../utils/canEditLiquidacion";
 import { toContactoInline } from "../../../utils/contacto";
+import { hidratarEntidadDesdeProyecto } from "../../../utils/entidad";
 import { formatPublicId } from "../../../utils/formatPublicId";
 import { resolveNumeroRevisionInicial } from "../../../utils/numeroRevision";
 import { toFiniteNumber } from "../../../utils/toFiniteNumber";
@@ -94,10 +95,10 @@ function buildInitialData(
     direccion: lg.proyecto.direccion,
     distrito_id: lg.proyecto.distrito?.id ?? "",
     urbanizacion: lg.proyecto.urbanizacion ?? undefined,
-    entidad_tipo_documento:
-      lg.proyecto.entidad?.tipo_documento === "DNI" ? "DNI" : "RUC",
-    entidad_numero_documento: lg.proyecto.entidad?.numero_documento ?? "",
-    entidad_razon_social: lg.proyecto.entidad?.razon_social ?? "",
+    // La entidad puede venir `null` (legacy sin identidad completa): se
+    // rehidrata con defaults vacíos, sin inventar tipo de documento ni razón
+    // social.
+    ...hidratarEntidadDesdeProyecto(lg.proyecto),
     area_solicitada: toFiniteNumber(lt.area_m2),
     tarifa_m2_id: lt.tarifa_aplicada_id ?? undefined,
     contacto: toContactoInline(lg.contacto),

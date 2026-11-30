@@ -27,9 +27,12 @@ from modules.finanzas.management.commands.import_legacy_rh_inspector import (
     _especialidad_por_capitulo,
     _ensure_inspector_io,
     _headers,
+    _match_expediente,
     _match_text,
+    _misma_obra,
     _period,
     _resolve_operativity_key,
+    _saldo_por_liquidacion,
 )
 from modules.liquidaciones.domain.models.inspector import (
     Inspector,
@@ -133,6 +136,65 @@ def test_match_text_normaliza_acentos_mayusculas_y_espacios():
 def test_composite_key_usa_propietario_distrito_y_visitas():
     key = _composite_key("Propietario Sac", "San Borja", 4)
     assert key == ("PROPIETARIO SAC", "SAN BORJA", 4)
+
+
+# ───────────────────── Expediente: el legacy escribe ceros de más ───────────
+
+
+def test_match_expediente_ignora_ceros_a_la_izquierda():
+    # el legacy escribio la misma obra de dos formas
+    assert _match_expediente("E-00780-2024/24393") == _match_expediente(
+        "E-00780-2024/024393"
+    )
+    assert _match_expediente("  e-00780-2024/24393 ") == _match_expediente(
+        "E-00780-2024/024393"
+    )
+
+
+def test_match_expediente_distingue_obras_distintas():
+    assert _match_expediente("2025-0035985") != _match_expediente("2025-0035986")
+    assert _match_expediente("E-00780-2024/24393") != _match_expediente(
+        "E-00780-2025/24393"
+    )
+
+
+def test_misma_obra_exige_expediente_comprobante_y_visitas():
+    assert _misma_obra(
+        "E-00780-2024/24393", "B04-00579758", 1,
+        "E-00780-2024/024393", "B04-00579758", 1,
+    )
+    # mismo expediente, pero distintas visitas programadas: es otra obra
+    assert not _misma_obra(
+        "E-00780-2024/24393", "B04-00579758", 23,
+        "E-00780-2024/24393", "B04-00579758", 1,
+    )
+    # mismo expediente y visitas, pero distinto comprobante: es otra obra
+    assert not _misma_obra(
+        "E-00780-2024/24393", "B04-00579758", 1,
+        "E-00780-2024/24393", "B04-00592880", 1,
+    )
+
+
+def test_saldo_por_liquidacion_usa_el_excel_cuando_es_consistente():
+    saldo, previas, nota = _saldo_por_liquidacion(6, 0, 5, 0)
+    assert (saldo, previas) == (6, 0)
+    assert nota == ""
+
+
+def test_saldo_por_liquidacion_rechaza_si_no_alcanza():
+    # 4 programadas, 3 ya pagadas (segun el Excel y segun el sistema) y se
+    # piden 3 mas: no hay saldo con ninguna de las dos fuentes
+    saldo, previas, nota = _saldo_por_liquidacion(4, 3, 3, 3)
+    assert (saldo, previas) == (1, 3)
+    assert nota == ""
+
+
+def test_saldo_por_liquidacion_usa_el_sistema_si_la_fila_del_excel_es_imposible():
+    # 4 programadas, el Excel dice 3 pagadas y pide 3 mas: 6 > 4, imposible
+    saldo, previas, nota = _saldo_por_liquidacion(4, 3, 3, 0)
+    assert (saldo, previas) == (4, 0)
+    assert "imposible" in nota
+    assert "0 visitas pagadas" in nota
 
 
 class _FakeLcv:

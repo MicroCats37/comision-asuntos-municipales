@@ -192,6 +192,30 @@ class ComprobanteActivoMinimalOut(BaseSchema):
     fecha_emision: Optional[str] = None
 
 
+class CalculoDiferenciaOut(BaseSchema):
+    """Output schema for a single failed reconciliation comparison."""
+    campo: str
+    esperado: Optional[float] = None
+    registrado: Optional[float] = None
+    diferencia: Optional[float] = None
+
+
+class CalculoCandidataOut(BaseSchema):
+    """Output schema for the advisory calculation state of a candidate.
+
+    Contrato ANIDADO (decisión del usuario):
+        calculo: { estado, motivo, estrategia_cotizacion, diferencias[] }
+
+    `estado` siempre está presente. `motivo` es un CÓDIGO de máquina (la
+    etiqueta humana vive en el frontend). `diferencias` sólo se puebla cuando
+    `estado` es INCONSISTENTE.
+    """
+    estado: str  # NORMAL | NO_VERIFICABLE | INCONSISTENTE
+    motivo: str  # código de máquina (OK, MODO_MANUAL, SIN_DATOS, DIFERENCIA_*, ...)
+    estrategia_cotizacion: Optional[str] = None
+    diferencias: list[CalculoDiferenciaOut] = []
+
+
 class CandidataOut(BaseSchema):
     """Output schema for a candidate liquidacion."""
     id: uuid.UUID
@@ -207,6 +231,7 @@ class CandidataOut(BaseSchema):
     delegado_operacion_id: uuid.UUID  # ID of the DelegadoOperacion this candidate belongs to
     liquidacion_especifica_numero: Optional[int] = None  # numero from specific model (Edificacion, HU, etc.)
     comprobante_activo: Optional[ComprobanteActivoMinimalOut] = None  # activo=True comprobante
+    calculo: CalculoCandidataOut  # estado advisory del cálculo (read-only, aditivo)
 
 
 class DelegadoCandidatasOut(BaseSchema):

@@ -1,0 +1,126 @@
+{% extends "admin/base_site.html" %}
+{% load i18n %}
+
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+    <a href="{% url 'admin:index' %}">{% translate "Inicio" %}</a>
+    &rsaquo; <a href="{% url 'admin:app_list' app_label=opts.app_label %}">{{ opts.app_config.verbose_name }}</a>
+    &rsaquo; <a href="{{ changelist_url }}">{{ opts.verbose_name_plural }}</a>
+    &rsaquo; {{ title }}
+</div>
+{% endblock %}
+
+{% block content %}
+<div id="content-main">
+
+    <h1>{{ title }}</h1>
+
+    <p class="help">
+        Complete una fila por operación y envíe el formulario. Las filas en
+        blanco se ignoran. Las columnas son las mismas del importador Excel:
+        la municipalidad, el tipo de liquidación y la especialidad se eligen de
+        listas con los valores del catálogo.
+    </p>
+
+    <p class="help">
+        <strong>Guía de vigencia:</strong> {{ guidance }}
+    </p>
+
+    <p class="help">
+        <a href="{{ bulk_plantilla_url }}" class="button">Descargar plantilla Excel</a>
+        &nbsp;·&nbsp;
+        <a href="{{ changelist_url }}" class="button">Volver al listado</a>
+    </p>
+
+    {% if resumen %}
+    <div class="messagelist">
+        <ul class="messagelist">
+            <li class="success">
+                Resultado: {{ resumen.new }} creados, {{ resumen.update }} actualizados,
+                {{ resumen.skip }} sin cambios.
+            </li>
+        </ul>
+    </div>
+    {% endif %}
+
+    {% if errores %}
+    <div class="errornote">
+        <p>
+            <strong>No se registró ninguna operación.</strong>
+            La carga es atómica: si una fila falla, ninguna fila se guarda.
+            Corrija las filas marcadas y vuelva a enviar el formulario.
+        </p>
+    </div>
+    {% endif %}
+
+    <form method="post" id="operacion-bulk-form">
+        {% csrf_token %}
+        {{ formset.management_form }}
+
+        {% if formset.non_form_errors %}
+        <ul class="errorlist">
+            {% for error in formset.non_form_errors %}<li>{{ error }}</li>{% endfor %}
+        </ul>
+        {% endif %}
+
+        <div class="module">
+            <table id="operacion-bulk-table">
+                <thead>
+                    <tr>
+                        {% for columna in columnas %}
+                        <th scope="col">{{ columna.label }}</th>
+                        {% endfor %}
+                        <th scope="col">Errores</th>
+                    </tr>
+                </thead>
+                <tbody id="operacion-bulk-rows">
+                    {% for fila in filas %}
+                    <tr class="form-row">
+                        {% for field in fila.form %}
+                        <td>{{ field }}{{ field.errors }}</td>
+                        {% endfor %}
+                        <td class="errores-fila">
+                            {% for mensaje in fila.errores %}
+                            <p class="errormessage">{{ mensaje }}</p>
+                            {% endfor %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+
+        <div class="submit-row">
+            <button type="button" id="operacion-bulk-add-row" class="button">Agregar fila</button>
+            <input type="submit" value="Registrar operaciones" class="default">
+        </div>
+    </form>
+
+    {# Plantilla de la fila vacía: se clona desde JS al pulsar "Agregar fila". #}
+    <script type="text/template" id="operacion-bulk-empty-row">
+        <tr class="form-row">
+            {% for field in formset.empty_form %}<td>{{ field }}</td>{% endfor %}
+            <td class="errores-fila"></td>
+        </tr>
+    </script>
+
+    <script>
+    (function () {
+        var totalForms = document.getElementById("id_{{ formset.prefix }}-TOTAL_FORMS");
+        var emptyRow = document.getElementById("operacion-bulk-empty-row");
+        var tableBody = document.getElementById("operacion-bulk-rows");
+        var addButton = document.getElementById("operacion-bulk-add-row");
+        if (!totalForms || !emptyRow || !tableBody || !addButton) {
+            return;
+        }
+        addButton.addEventListener("click", function () {
+            var index = parseInt(totalForms.value, 10);
+            var html = emptyRow.textContent.replace(/__prefix__/g, index);
+            tableBody.insertAdjacentHTML("beforeend", html);
+            totalForms.value = index + 1;
+        });
+    })();
+    </script>
+
+</div>
+{% endblock %}

@@ -12,6 +12,7 @@ from pathlib import Path
 
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
+from django.db.models import Sum
 from openpyxl import load_workbook
 
 from modules.finanzas.domain.models.detalle_honorario_inspector import (
@@ -73,6 +74,82 @@ def _match_text(value) -> str:
             if not unicodedata.combining(char)
         ).split()
     )
+
+
+def _match_expediente(value) -> str:
+    """Clave comparable de un numero de obra.
+
+    El legacy escribio el mismo numero de expediente de varias formas
+    (`E-00780-2024/24393` y `E-00780-2024/024393` son la misma obra). Se
+    comparan quitando los ceros a la izquierda de cada segmento numerico.
+    """
+    text = _text(value).upper()
+    if not text:
+        return ""
+    partes = []
+    for parte in re.split(r"[^A-Z0-9]+", text):
+        if not parte:
+            continue
+        if parte.isdigit():
+            partes.append(parte.lstrip("0") or "0")
+        else:
+            partes.append(parte)
+    return "-".join(partes)
+
+
+def _misma_obra(
+    expediente_a: str,
+    comprobante_a: str,
+    visitas_a: int,
+    expediente_b: str,
+    comprobante_b: str,
+    visitas_b: int,
+) -> bool:
+    """True when two Excel rows refer to the same IO liquidación.
+
+    El legacy repartió las visitas del mes de una misma obra en varias filas y
+    reutilizó el mismo comprobante para obras distintas. Solo son la misma
+    obra si coinciden el expediente (normalizado), el comprobante y el número
+    de inspecciones programadas.
+    """
+    return (
+        _match_expediente(expediente_a) == _match_expediente(expediente_b)
+        and (comprobante_a or "").strip().upper() == (comprobante_b or "").strip().upper()
+        and (visitas_a or 0) == (visitas_b or 0)
+    )
+
+
+def _saldo_por_liquidacion(
+    programadas: int,
+    previas_excel: int,
+    visitas_mes: int,
+    pagadas_sistema: int,
+) -> tuple[int, int, str]:
+    """Saldo disponible de una liquidación IO para las visitas del mes.
+
+    Devuelve ``(saldo, previas_efectivas, nota)``.
+
+    ``previas_efectivas`` es el número de visitas ya pagadas con el que se
+    debe trabajar. Normalmente es el que trae el Excel. Pero si la fila del
+    Excel es aritméticamente imposible (pide más visitas de las que quedan
+    después de las ya pagadas), se usa el registro del sistema: en ese caso
+    la columna del Excel es la que está mal y el sistema es la fuente.
+    """
+    saldo = (programadas or 0) - (previas_excel or 0)
+    if visitas_mes <= saldo:
+        return saldo, previas_excel, ""
+    if (programadas or 0) < (previas_excel or 0) + (visitas_mes or 0):
+        saldo_sistema = (programadas or 0) - (pagadas_sistema or 0)
+        if visitas_mes <= saldo_sistema:
+            return (
+                saldo_sistema,
+                pagadas_sistema,
+                f"La columna 'pagadas hasta mes anterior' del Excel ({previas_excel}) "
+                f"es imposible: la liquidacion tiene {programadas} visitas programadas "
+                f"y el Excel pide {visitas_mes} mas. Se cobro contra el registro del "
+                f"sistema ({pagadas_sistema} visitas pagadas).",
+            )
+    return saldo, previas_excel, ""
 
 
 def _composite_key(owner: str, district: str, assigned_visits: int) -> tuple[str, str, int]:
@@ -184,18 +261,21 @@ def _ensure_inspector_io(cip: str, lcv, apply: bool, cache: dict | None = None):
     return inspector, status
 
 
-def _liquidaciones_ya_facturadas(cip: str, periodo: int, mes: int) -> set[str]:
-    """IDs de liquidacion IO ya facturadas en un recibo de ese inspector/periodo/mes."""
+def _visitas_ya_facturadas(cip: str, periodo: int, mes: int) -> dict[str, int]:
+    """Visitas ya facturadas por liquidacion IO en un recibo de ese inspector.
+
+    Clave: id de la liquidacion. Valor: visitas liquidadas.
+    """
     inspector = Inspector.objects.filter(perfil_ingeniero__cip=cip).first()
     if inspector is None:
-        return set()
+        return {}
     return {
-        str(lcv_id)
-        for lcv_id in DetalleHonorarioInspector.objects.filter(
+        str(lcv_id): visitas or 0
+        for lcv_id, visitas in DetalleHonorarioInspector.objects.filter(
             recibo_mensual__inspector=inspector,
             recibo_mensual__periodo=periodo,
             recibo_mensual__mes=mes,
-        ).values_list("liquidacion_por_categoria_visitas_id", flat=True)
+        ).values_list("liquidacion_por_categoria_visitas_id", "inspecciones_liquidadas")
     }
 
 
@@ -368,6 +448,7 @@ class Command(BaseCommand):
         composite_index = {}
         expediente_index = {}
         diagnostico_index = {"expedientes": set(), "por_propietario": {}, "por_propietario_distrito": {}}
+        lcv_por_liquidacion = {}
         for lcv in LiquidacionPorCategoriaVisitas.objects.select_related(
             "liquidacion_general__proyecto__distrito", "liquidacion_general__inspeccion_obra"
         ):
@@ -376,14 +457,40 @@ class Command(BaseCommand):
             district = project.distrito.nombre if project.distrito else ""
             key = _composite_key(owner, district, lcv.cantidad_visitas)
             composite_index.setdefault(key, []).append(lcv)
+            lcv_por_liquidacion.setdefault(lcv.liquidacion_general_id, lcv)
             expediente = lcv.liquidacion_general.expediente
             if expediente:
                 diagnostico_index["expedientes"].add(_match_text(expediente))
-                expediente_index.setdefault(_match_text(expediente), []).append(lcv)
+                expediente_index.setdefault(_match_expediente(expediente), []).append(lcv)
             clave_propietario = _match_text(owner)
             clave_distrito = _match_text(district)
             diagnostico_index["por_propietario"].setdefault(clave_propietario, []).append((clave_distrito, lcv.cantidad_visitas))
             diagnostico_index["por_propietario_distrito"].setdefault((clave_propietario, clave_distrito), []).append(lcv.cantidad_visitas)
+
+        # Comprobantes indexados en memoria: (serie, numero) -> [(expediente, lcv)].
+        # El legacy reutilizo el mismo comprobante para dos obras, asi que la
+        # coincidencia por comprobante sola no alcanza: hay que mirar tambien
+        # el expediente.
+        comprobante_index = {}
+        for comp in LiquidacionComprobante.objects.filter(activo=True).select_related(
+            "liquidacion_general"
+        ):
+            lcv = lcv_por_liquidacion.get(comp.liquidacion_general_id)
+            if lcv is None:
+                continue
+            clave = ((comp.serie or "").strip().upper(), (comp.numero or "").strip().upper())
+            comprobante_index.setdefault(clave, []).append(
+                (_match_expediente(comp.liquidacion_general.expediente), lcv)
+            )
+
+        # Visitas efectivamente pagadas segun el sistema, leidas ANTES de que
+        # esta corrida cree los registros de "pagadas hasta el mes anterior".
+        # Se usan solo cuando la fila del Excel es aritmeticamente imposible.
+        pagadas_db_por_lcv = dict(
+            RegistroPagoInspector.objects.values_list(
+                "liquidacion_por_categoria_visitas_id"
+            ).annotate(total=Sum("inspecciones_pagadas"))
+        )
 
         for path in files:
             formula_ws = load_workbook(path, data_only=False).active
@@ -416,10 +523,43 @@ class Command(BaseCommand):
             filas_por_io = {}
             indices_por_io = {}
             lcv_por_id = {}
+            io_obra_por_id = {}
             bruto_col = next(
                 (column for name, column in header_index.items() if name.startswith("IMPORTE BRUTO")),
                 None,
             )
+
+            # Pre-pasada: reserva por coincidencia exacta (expediente +
+            # comprobante). El legacy reutilizo el mismo comprobante para dos
+            # obras distintas, asi que una fila cuya obra NO esta en la base no
+            # puede quedarse con la liquidacion de la obra que si esta. La
+            # coincidencia exacta tiene prioridad sobre la que solo cuadra por
+            # comprobante.
+            reservado_n1 = {}
+            for fila_previa in range(header_row + 1, values_ws.max_row + 1):
+                exp_previo = _text(values_ws.cell(fila_previa, exp_col).value)
+                comp_previo = _text(values_ws.cell(fila_previa, comp_col).value)
+                if not exp_previo or not comp_previo:
+                    continue
+                if exp_previo.upper() in {"TOTAL", "TOTALES", "SUB TOTAL", "SUBTOTAL"}:
+                    continue
+                serie_previa, numero_previo = (comp_previo.split("-", 1) + [""])[:2]
+                clave_previa = (serie_previa.strip().upper(), numero_previo.strip().upper())
+                exp_key_previa = _match_expediente(exp_previo)
+                for exp_key, lcv_previo in comprobante_index.get(clave_previa, []):
+                    if exp_key == exp_key_previa:
+                        reservado_n1.setdefault(
+                            lcv_previo.id,
+                            {
+                                "row": fila_previa,
+                                "exp": exp_previo,
+                                "comp": comp_previo,
+                                "prog": _int(
+                                    values_ws.cell(fila_previa, assigned_visits_col).value
+                                ),
+                            },
+                        )
+                        break
 
             def registrar_equivalencia(source_row, expediente, comprobante, owner, district, programadas, visitas_mes, previas, match_type, lcv, estado, motivo=""):
                 registro = [
@@ -456,38 +596,55 @@ class Command(BaseCommand):
                 serie, numero = (comprobante.split("-", 1) + [""])[:2]
                 candidatos = []
                 match_type = ""
-                # Nivel 1: expediente exacto + comprobante activo
-                match = LiquidacionComprobante.objects.filter(
-                    activo=True,
-                    liquidacion_general__expediente=expediente,
-                    serie__iexact=serie,
-                    numero__iexact=numero,
-                ).select_related("liquidacion_general__inspeccion_obra").first()
-                if match is not None:
-                    lcv_n1 = LiquidacionPorCategoriaVisitas.objects.filter(
-                        liquidacion_general=match.liquidacion_general,
-                    ).select_related("liquidacion_general__inspeccion_obra").first()
-                    if lcv_n1 is not None:
-                        candidatos = [lcv_n1]
-                        match_type = "EXPEDIENTE_COMPROBANTE"
-                # Nivel 2: el comprobante es unico en la base
-                if not candidatos:
-                    comprobante_matches = list(
-                        LiquidacionComprobante.objects.filter(
-                            activo=True,
-                            serie__iexact=serie,
-                            numero__iexact=numero,
-                        ).select_related("liquidacion_general")[:3]
+                clave_comprobante = (serie.strip().upper(), numero.strip().upper())
+                clave_expediente = _match_expediente(expediente)
+                entradas_comprobante = comprobante_index.get(clave_comprobante, [])
+                # Nivel 1: expediente + comprobante (el expediente se compara
+                # normalizado: el legacy escribio 24393 y 024393 para la misma
+                # obra).
+                por_expediente_y_comprobante = [
+                    lcv
+                    for exp_key, lcv in entradas_comprobante
+                    if exp_key == clave_expediente
+                ]
+                if len(por_expediente_y_comprobante) == 1:
+                    candidato_n1 = por_expediente_y_comprobante[0]
+                    reserva = reservado_n1.get(candidato_n1.id)
+                    misma_obra = (
+                        reserva is not None
+                        and reserva["row"] != row
+                        and _misma_obra(
+                            expediente,
+                            comprobante,
+                            assigned_visits,
+                            reserva["exp"],
+                            reserva["comp"],
+                            reserva["prog"],
+                        )
                     )
-                    for comp in comprobante_matches:
-                        lcv_n2 = LiquidacionPorCategoriaVisitas.objects.filter(
-                            liquidacion_general=comp.liquidacion_general,
-                        ).select_related("liquidacion_general__inspeccion_obra").first()
-                        if lcv_n2 is not None:
-                            candidatos.append(lcv_n2)
-                    if len(candidatos) == 1:
+                    if reserva is None or reserva["row"] == row or misma_obra:
+                        candidatos = [candidato_n1]
+                        match_type = "EXPEDIENTE_COMPROBANTE"
+                    # si la reserva es de otra obra, se sigue al nivel 2
+                elif len(por_expediente_y_comprobante) > 1:
+                    candidatos = list(por_expediente_y_comprobante)
+                    match_type = "EXPEDIENTE_COMPROBANTE_AMBIGUO"
+                # Nivel 2: el comprobante es unico en la base. Se descarta si ya
+                # lo tomo otra fila de este libro o si esta reservado para la
+                # fila que si tiene la coincidencia exacta por expediente
+                # (el legacy reutilizo el mismo comprobante para dos obras).
+                if not candidatos:
+                    libres = [
+                        lcv
+                        for _exp_key, lcv in entradas_comprobante
+                        if lcv.id not in used_lcv_ids
+                        and reservado_n1.get(lcv.id, row) == row
+                    ]
+                    if len(libres) == 1:
+                        candidatos = list(libres)
                         match_type = "COMPROBANTE"
-                    elif len(candidatos) > 1:
+                    elif len(libres) > 1:
+                        candidatos = list(libres)
                         match_type = "COMPROBANTE_AMBIGUO"
                 # Nivel 3: el expediente es unico en la base (aun sin comprobante).
                 # Solo se acepta si ademas coincide el numero de inspecciones
@@ -496,8 +653,10 @@ class Command(BaseCommand):
                 if not candidatos:
                     por_expediente = [
                         c
-                        for c in expediente_index.get(_match_text(expediente), [])
+                        for c in expediente_index.get(clave_expediente, [])
                         if (c.cantidad_visitas or 0) == (assigned_visits or 0)
+                        and c.id not in used_lcv_ids
+                        and reservado_n1.get(c.id, row) == row
                     ]
                     if len(por_expediente) == 1:
                         candidatos = list(por_expediente)
@@ -573,21 +732,45 @@ class Command(BaseCommand):
                 match_counts[match_type] += 1
                 lcv_por_id[lcv.id] = lcv
                 if lcv.id in used_lcv_ids:
-                    # La misma liquidacion aparece en otra fila del mismo libro. Se
-                    # mantiene el vinculo en el reporte, pero sus visitas NO se
-                    # suman: el Excel reparte las visitas de una misma obra en
-                    # varias filas y sumarlas exigiria rebasar el saldo.
+                    obra_previa = io_obra_por_id.get(lcv.id)
+                    misma_obra = obra_previa is not None and _misma_obra(
+                        expediente,
+                        comprobante,
+                        assigned_visits,
+                        obra_previa[0],
+                        obra_previa[1],
+                        obra_previa[2],
+                    )
+                    if misma_obra:
+                        # El Excel reparte las visitas del mes de una MISMA obra
+                        # en varias filas (mismo expediente y mismo comprobante):
+                        # se SUMAN y se factura una sola vez.
+                        visitas_por_io[lcv.id] = visitas_por_io.get(lcv.id, 0) + visitas_mes
+                        filas_por_io.setdefault(lcv.id, []).append(row)
+                        indices_por_io.setdefault(lcv.id, []).append(len(mapping_rows))
+                        rows.append((row, lcv, previas, 0))
+                        registrar_equivalencia(
+                            row, expediente, comprobante, owner, district, assigned_visits,
+                            visitas_mes, previas, match_type, lcv, "ASIGNADO",
+                            "Visitas agregadas a la misma obra: otra fila de este Excel "
+                            "ya la tomo (mismo expediente y mismo comprobante). Se factura "
+                            "la suma de las dos filas.",
+                        )
+                        continue
+                    # Obra DISTINTA que comparte el comprobante con otra ya
+                    # facturada: se reporta, no se factura dos veces la misma.
                     filas_por_io.setdefault(lcv.id, []).append(row)
                     indices_por_io.setdefault(lcv.id, []).append(len(mapping_rows))
                     registrar_equivalencia(
                         row, expediente, comprobante, owner, district, assigned_visits,
                         visitas_mes, previas, match_type, lcv, "DUPLICATE_IO",
                         "La liquidacion IO ya fue asignada a otra fila de este libro: el "
-                        "Excel reparte las visitas del mes de una misma liquidacion en "
-                        "varias filas y solo se factura una vez.",
+                        "Excel reutilizo el mismo comprobante para dos obras distintas y "
+                        "en la base solo esta una de las dos.",
                     )
                     continue
                 used_lcv_ids.add(lcv.id)
+                io_obra_por_id[lcv.id] = (expediente, comprobante, assigned_visits)
                 visitas_por_io[lcv.id] = visitas_mes
                 previas_por_io[lcv.id] = previas
                 filas_por_io.setdefault(lcv.id, []).append(row)
@@ -596,6 +779,13 @@ class Command(BaseCommand):
                 registrar_equivalencia(row, expediente, comprobante, owner, district, assigned_visits, visitas_mes, previas, match_type, lcv, "ASIGNADO")
                 if visitas_mes:
                     monthly_rows_ready += 1
+            # Idempotencia por CONTENIDO: una liquidacion ya facturada en un
+            # recibo de este inspector, periodo y mes no se vuelve a facturar.
+            # Dos libros distintos pueden compartir inspector y periodo (p.ej. el
+            # mismo inspector con dos planillas), asi que la clave no puede ser
+            # solo (inspector, periodo, mes).
+            ya_facturadas = _visitas_ya_facturadas(cip, period[0], period[1])
+
             # Control de saldo por liquidacion: si una linea no alcanza, se
             # excluye SOLO esa linea (el resto del libro se migra igual).
             for lcv_id, indices in indices_por_io.items():
@@ -604,7 +794,28 @@ class Command(BaseCommand):
                 previas_total = previas_por_io.get(lcv_id, 0)
                 if not visitas_total:
                     continue
-                saldo = (lcv_obj.cantidad_visitas or 0) - previas_total
+                facturadas = ya_facturadas.get(str(lcv_id), 0)
+                if facturadas >= visitas_total:
+                    # Ya esta facturada en un recibo de este mes: no se toca.
+                    for indice in indices:
+                        mapping_rows[indice][13] = "ASIGNADO"
+                        mapping_rows[indice][14] = (
+                            "Ya facturada en el recibo RH de este inspector, "
+                            "periodo y mes."
+                        )
+                    continue
+                programadas = lcv_obj.cantidad_visitas or 0
+                saldo, previas_efectivas, nota_saldo = _saldo_por_liquidacion(
+                    programadas,
+                    previas_total,
+                    visitas_total,
+                    pagadas_db_por_lcv.get(lcv_id, 0) or 0,
+                )
+                if nota_saldo:
+                    # Se registra el valor real del sistema, no el imposible
+                    # del Excel: de lo contrario el flujo de facturacion veria
+                    # el saldo ya consumido y rechazaria la linea.
+                    previas_por_io[lcv_id] = previas_efectivas
                 if visitas_total > saldo:
                     for indice in indices:
                         mapping_rows[indice][13] = "REJECTED_SALDO"
@@ -615,39 +826,42 @@ class Command(BaseCommand):
                         )
                         pending_rows.append(mapping_rows[indice])
                     continue
+                if nota_saldo:
+                    for indice in indices:
+                        mapping_rows[indice][14] = (
+                            f"{mapping_rows[indice][14]} {nota_saldo}".strip()
+                        )
+                if facturadas:
+                    # Factura solo el_delta que falta: la parte ya facturada
+                    # esta en otro recibo de este mes.
+                    for indice in indices:
+                        mapping_rows[indice][14] = (
+                            f"{mapping_rows[indice][14]} Parcial: {facturadas} de "
+                            f"{visitas_total} visitas ya estaban facturadas; se "
+                            "cobra solo la diferencia.".strip()
+                        )
                 items.append({
                     "liquidacion_categoria_visitas_id": str(lcv_id),
-                    "cantidad_visitas": visitas_total,
+                    "cantidad_visitas": visitas_total - facturadas,
                 })
             if not items:
-                outcomes.append([path.name, cip, period[0], period[1], "", "NO_MONTHLY_VISITS", "No valid rows"])
-                continue
-            # Idempotencia por CONTENIDO: una liquidacion ya facturada en un
-            # recibo de este inspector, periodo y mes no se vuelve a facturar.
-            # Dos libros distintos pueden compartir inspector y periodo (p.ej. el
-            # mismo inspector con dos planillas), asi que la clave no puede ser
-            # solo (inspector, periodo, mes).
-            ya_facturadas = _liquidaciones_ya_facturadas(cip, period[0], period[1])
-            if ya_facturadas:
-                pendientes = [i for i in items if i["liquidacion_categoria_visitas_id"] not in ya_facturadas]
-                if not pendientes:
+                if ya_facturadas:
                     outcomes.append([
                         path.name, cip, period[0], period[1], "",
-                        "YA_IMPORTADO", f"{len(items)} monthly rows (recibo existente)",
+                        "YA_IMPORTADO", "recibo existente (visitas ya facturadas)",
                     ])
-                    continue
-                items = pendientes
-                rows = [
-                    (r, lcv, previas, visitas_mes)
-                    for (r, lcv, previas, visitas_mes) in rows
-                    if str(lcv.id) not in ya_facturadas
-                ]
-                visitas_por_io = {
-                    k: v for k, v in visitas_por_io.items() if str(k) not in ya_facturadas
-                }
-                previas_por_io = {
-                    k: v for k, v in previas_por_io.items() if str(k) not in ya_facturadas
-                }
+                else:
+                    outcomes.append([path.name, cip, period[0], period[1], "", "NO_MONTHLY_VISITS", "No valid rows"])
+                continue
+            # Solo se facturan las liquidaciones de este lote; el resto ya
+            # estaba facturado y no se vuelve a tocar.
+            ids_facturan = {item["liquidacion_categoria_visitas_id"] for item in items}
+            visitas_por_io = {
+                k: v for k, v in visitas_por_io.items() if str(k) in ids_facturan
+            }
+            previas_por_io = {
+                k: v for k, v in previas_por_io.items() if str(k) in ids_facturan
+            }
             payload = RHInspectorCotizarIn(cip=cip, periodo=period[0], mes=period[1], items=items)
             try:
                 if options["apply"]:

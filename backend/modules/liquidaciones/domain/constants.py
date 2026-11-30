@@ -254,3 +254,96 @@ class EstrategiaCotizacionPO(models.TextChoices):
         "TOTAL_EXPLICITO_SELECCIONADAS",
         "Total explícito seleccionadas",
     )
+
+
+class EstadoCalculoCandidata(models.TextChoices):
+    """Estado de la verificación del cálculo de una candidata del RH Delegado.
+
+    Es un valor ADVISORY: el frontend lo muestra como icono y nunca bloquea
+    la selección de la candidata ni la creación del RH.
+
+    - ``NORMAL``: los snapshots persistidos son coherentes entre sí.
+    - ``NO_VERIFICABLE``: no hay datos suficientes (o el motor no es
+      determinista) para replayar la fórmula; NO es un error.
+    - ``INCONSISTENTE``: los snapshots persistidos se contradicen.
+    """
+
+    NORMAL = "NORMAL", "Normal"
+    NO_VERIFICABLE = "NO_VERIFICABLE", "No verificable"
+    INCONSISTENTE = "INCONSISTENTE", "Inconsistente"
+
+
+class MotivoCalculoCandidata(models.TextChoices):
+    """    Códigos de MÁQUINA del motivo del estado de cálculo.
+
+    El backend NUNCA emite prosa: sólo el código. La etiqueta humana vive en
+    el frontend (`rh-delegado-mensual.schema.ts`).
+    """
+
+    # ── NORMAL ──────────────────────────────────────────────────────────────
+    OK = "OK", "Correcto"
+
+    # ── NO_VERIFICABLE ──────────────────────────────────────────────────────
+    MODO_MANUAL = "MODO_MANUAL", "Modo manual"
+    TOTAL_EXPLICITO = "TOTAL_EXPLICITO", "Total explícito"
+    TOTAL_EXPLICITO_SELECCIONADAS = (
+        "TOTAL_EXPLICITO_SELECCIONADAS",
+        "Total explícito seleccionadas",
+    )
+    MOTOR_NO_SOPORTADO = "MOTOR_NO_SOPORTADO", "Motor no soportado"
+    SIN_DATOS = "SIN_DATOS", "Sin datos"
+    SIN_TARIFA = "SIN_TARIFA", "Sin tarifa"
+    SIN_DETALLE_ESPECIALIDAD = (
+        "SIN_DETALLE_ESPECIALIDAD",
+        "Sin detalle de especialidad",
+    )
+
+    # ── INCONSISTENTE ───────────────────────────────────────────────────────
+    DIFERENCIA_SUBTOTAL_PADRE = "DIFERENCIA_SUBTOTAL_PADRE", "Diferencia en subtotal padre"
+    DIFERENCIA_ACUMULACION = "DIFERENCIA_ACUMULACION", "Diferencia en acumulación"
+    DIFERENCIA_DETALLE = "DIFERENCIA_DETALLE", "Diferencia en detalle"
+    DIFERENCIA_ATRIBUCION_ESPECIALIDAD = (
+        "DIFERENCIA_ATRIBUCION_ESPECIALIDAD",
+        "Diferencia en la atribución del importe a la especialidad",
+    )
+    DIFERENCIA_SUBTOTAL = "DIFERENCIA_SUBTOTAL", "Diferencia en subtotal"
+    DIFERENCIA_TOTAL = "DIFERENCIA_TOTAL", "Diferencia en total"
+
+
+# ── Bulk operation admin entry (alta masiva) ─────────────────────────────────────
+# Logical columns of the Excel/import contract for the delegated and inspector
+# operations. They are the single source of truth shared by the admin bulk
+# grid, the XLSX template and the import Resources, so the three consumers
+# can never drift apart.
+
+DELEGADO_OPERACION_IMPORT_COLUMNS: tuple[str, ...] = (
+    "cip",
+    "municipalidad_codigo",
+    "tipo",
+    "tipo_liquidacion_codigo",
+    "especialidad_nombre",
+    "vigencia_inicio",
+    "vigencia_fin",
+)
+
+INSPECTOR_OPERACION_IMPORT_COLUMNS: tuple[str, ...] = (
+    "cip",
+    "categoria",
+    "tipo_liquidacion_codigo",
+    "especialidad_nombre",
+    "vigencia_inicio",
+    "vigencia_fin",
+)
+
+# Guidance about the usual validity period. Purely informational: no date range
+# is validated anywhere — the period rules live in the model constraints and are
+# inherited from the importer.
+VIGENCIA_DELEGADOS_GUIDANCE = (
+    "Período habitual de vigencia: 1 de septiembre a 31 de agosto del año "
+    "siguiente (referencia orientativa, no bloquea el registro)."
+)
+
+VIGENCIA_INSPECTORES_GUIDANCE = (
+    "Período habitual de vigencia: 1 de agosto a 31 de julio del año "
+    "siguiente (referencia orientativa, no bloquea el registro)."
+)

@@ -43,6 +43,7 @@ import {
 } from "../../../schemas/liquidacion-visitas-form.schema";
 import { canEditLiquidacion } from "../../../utils/canEditLiquidacion";
 import { toContactoInline } from "../../../utils/contacto";
+import { hidratarEntidadDesdeProyecto } from "../../../utils/entidad";
 import { formatPublicId } from "../../../utils/formatPublicId";
 import { getLiquidacionTipoInfo } from "../../../utils/liquidacionTipoInfo";
 import { hidratarModoCotizacionDesdeItem } from "../../../utils/modoCotizacionIo";
@@ -167,10 +168,10 @@ function buildInitialData(
     direccion: lg.proyecto.direccion,
     distrito_id: lg.proyecto.distrito?.id ?? "",
     urbanizacion: lg.proyecto.urbanizacion ?? undefined,
-    entidad_tipo_documento:
-      lg.proyecto.entidad?.tipo_documento === "DNI" ? "DNI" : "RUC",
-    entidad_numero_documento: lg.proyecto.entidad?.numero_documento ?? "",
-    entidad_razon_social: lg.proyecto.entidad?.razon_social ?? "",
+    // La entidad puede venir `null` (legacy sin identidad completa): se
+    // rehidrata con defaults vacíos, sin inventar tipo de documento ni razón
+    // social.
+    ...hidratarEntidadDesdeProyecto(lg.proyecto),
     // tipo_liquidacion_id is used by SeleccionarInspectorModal to filter inspectors (frontend-only, never sent to backend).
     tipo_liquidacion_id: (lg as { tipo_liquidacion?: { id?: string } })
       .tipo_liquidacion?.id,

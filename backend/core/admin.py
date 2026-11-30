@@ -51,48 +51,16 @@ _LIQUIDACIONES_SECTION_ORDER = [
 _MODEL_TO_SECTION = {model_name: section for section, names in _LIQUIDACIONES_SECTION_ORDER for model_name in names}
 
 # ---------------------------------------------------------------------------------------------
-# FINANZAS SECTION DEFINITIONS — order defines sidebar order
+# FINANZAS — the app does NOT publish its own sidebar modules.
+#
+# The RH/Finanzas groups (RH Inspector, RH Delegado, Repartición Estacional,
+# Impuestos y Tasas, Descuentos Inspector) are hidden from the admin index.
+# The models, their migrations, their data and their API endpoints are
+# untouched: they only stop being listed in the sidebar. The models that the
+# CAM taxonomy manages as "vigencia" (IGV, UIT, TasaDelegado,
+# EscalaDescuentoInspector) stay reachable through the cross-app "Vigencias"
+# section built below.
 # ---------------------------------------------------------------------------------------------
-_FINANZAS_SECTION_ORDER = [
-    (
-        "RH Inspector",
-        [
-            "ReciboHonorarioInspectorMensual",
-            "RegistroPagoInspector",
-        ],
-    ),
-    (
-        "RH Delegado",
-        [
-            "ReciboHonorarioDelegado",
-            "ReciboHonorarioDelegadoMensual",
-        ],
-    ),
-    (
-        "Repartición Estacional",
-        [
-            "RHReparticionEstacional",
-        ],
-    ),
-    (
-        "Impuestos y Tasas",
-        [
-            "IGV",
-            "UIT",
-            "TasaDelegado",
-        ],
-    ),
-    (
-        "Descuentos Inspector",
-        [
-            "EscalaDescuentoInspector",
-            "RangoDescuentoInspector",
-            "ReciboHonorarioInspector",
-        ],
-    ),
-]
-
-_FINANZAS_MODEL_TO_SECTION = {model_name: section for section, names in _FINANZAS_SECTION_ORDER for model_name in names}
 
 _VIGENCIA_MODEL_ORDER = [
     "TarifaBasePorcentajeObraProxy",
@@ -113,40 +81,27 @@ _VIGENCIA_MODEL_NAMES = {
 
 _HIDDEN_APP_LABELS = {"django_q", "token_blacklist"}
 
+# ---------------------------------------------------------------------------------------------
+# ENTIDADES — only the two models the back office actually operates on are
+# listed in the sidebar. The rest (Bancos, Contactos, Departamentos,
+# Provincias, Distritos) keep their code, their data and their direct URL; they
+# are simply not offered in the navigation.
+# ---------------------------------------------------------------------------------------------
+_ENTIDADES_APP_LABEL = "entidades"
+_ENTIDADES_VISIBLE_MODELS = ("Municipalidad", "Entidad")
 
-def _build_finanzas_sections(finanzas_app):
-    """Build pseudo-app entries for finanzas models, grouped by section."""
-    all_models = finanzas_app["models"]
 
-    # Index all models by object_name for O(1) lookup
-    by_name = {m["object_name"]: m for m in all_models}
-
-    # Collect models per section, preserving section order and model order within
-    section_models = {section: [] for section, _ in _FINANZAS_SECTION_ORDER}
-    for section, model_names in _FINANZAS_SECTION_ORDER:
-        for name in model_names:
-            if name in by_name:
-                section_models[section].append(by_name[name])
-
-    # Build pseudo-app entries
-    pseudo_apps = []
-    for (section_name, _), models in zip(_FINANZAS_SECTION_ORDER, section_models.values()):
-        if not models:
+def _filtrar_entidades_visibles(app_list):
+    """Restrict the ENTIDADES entry of the app list to the visible models."""
+    for app in app_list:
+        if app["app_label"] != _ENTIDADES_APP_LABEL:
             continue
-        first_model = models[0]
-        pseudo_apps.append(
-            {
-                "app_label": section_name.lower().replace(" ", "_"),
-                "app_name": section_name,
-                "app_url": first_model["admin_url"],
-                "has_module_perms": True,
-                "has_visible_models": True,
-                "models": models,
-                "name": section_name,
-            }
-        )
-
-    return pseudo_apps
+        app["models"] = [
+            model
+            for model in app["models"]
+            if model["object_name"] in _ENTIDADES_VISIBLE_MODELS
+        ]
+    return app_list
 
 
 def _build_liquidacion_sections(liquidaciones_app):
@@ -221,12 +176,18 @@ def _sin_modelos_vigencia(app):
 
 def _regroup_app_list(original_get_app_list):
     """
-    Return a get_app_list wrapper that groups liquidaciones and finanzas
-    models into pseudo-app sections.
+    Return a get_app_list wrapper that groups liquidaciones models into
+    pseudo-app sections, keeps the cross-app "Vigencias" section and trims the
+    ENTIDADES navigation down to the models the back office operates on.
+
+    The finanzas app does not publish sidebar modules of its own: its RH
+    groups (RH Inspector, RH Delegado, Repartición Estacional, Impuestos y
+    Tasas, Descuentos Inspector) are hidden. Nothing is unregistered — the
+    models keep working behind their direct URL.
     """
 
     def get_app_list(self, request, app_label=None):
-        app_list = original_get_app_list(request, app_label)
+        app_list = _filtrar_entidades_visibles(original_get_app_list(request, app_label))
 
         liquidaciones_app = None
         finanzas_app = None
@@ -255,9 +216,6 @@ def _regroup_app_list(original_get_app_list):
 
         if liquidaciones_app:
             result.extend(_build_liquidacion_sections(_sin_modelos_vigencia(liquidaciones_app)))
-
-        if finanzas_app:
-            result.extend(_build_finanzas_sections(_sin_modelos_vigencia(finanzas_app)))
 
         return result
 

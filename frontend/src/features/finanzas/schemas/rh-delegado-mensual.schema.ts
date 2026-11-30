@@ -8,7 +8,8 @@
  *   → DelegadoCandidatasOut: { delegado, candidatas: CandidataOut[], total }
  *   → CandidataOut: { id, expediente, numero_revision, sub_total, total,
  *                     municipalidad_nombre, proyecto_denominacion, tipo_liquidacion,
- *                     especialidad_candidata: { id, nombre } }
+ *                     especialidad_candidata: { id, nombre },
+ *                     calculo: { estado, motivo, estrategia_cotizacion, diferencias[] } }
  */
 import { z } from "zod";
 import { apiResponseSchema } from "@/types/api.types";
@@ -42,6 +43,63 @@ export const LiquidacionComprobanteMinimalSchema = z.object({
   fecha_emision: z.string().nullish(),
 });
 
+// ── Cálculo de la candidata (bloque anidado `calculo`) ─────────────────────────
+//
+// Espejo del contrato `CalculoCandidataOut` del backend
+// (`presentation/schemas/delegado/delegado_batch_schemas.py`).
+//
+// El backend emite CÓDIGOS de máquina; las etiquetas humanas viven en el
+// frontend (`components/CalculoEstadoCandidataIcon.tsx`).
+
+/** Estados posibles del cálculo advisory de una candidata. */
+export const CALCULO_ESTADO_VALUES = [
+  "NORMAL",
+  "NO_VERIFICABLE",
+  "INCONSISTENTE",
+] as const;
+export type CalculoEstado = (typeof CALCULO_ESTADO_VALUES)[number];
+
+/**
+ * Vocabulario conocido de motivos. El esquema acepta cualquier string para
+ * que un motivo nuevo del backend no rompa la lista de candidatas; el
+ * frontend cae a un texto genérico cuando el código no está en el mapa.
+ */
+export const CALCULO_MOTIVO_VALUES = [
+  "OK",
+  "MODO_MANUAL",
+  "TOTAL_EXPLICITO",
+  "TOTAL_EXPLICITO_SELECCIONADAS",
+  "MOTOR_NO_SOPORTADO",
+  "SIN_DATOS",
+  "SIN_TARIFA",
+  "SIN_DETALLE_ESPECIALIDAD",
+  "DIFERENCIA_SUBTOTAL_PADRE",
+  "DIFERENCIA_ACUMULACION",
+  "DIFERENCIA_DETALLE",
+  "DIFERENCIA_ATRIBUCION_ESPECIALIDAD",
+  "DIFERENCIA_SUBTOTAL",
+  "DIFERENCIA_TOTAL",
+] as const;
+export type CalculoMotivo = (typeof CALCULO_MOTIVO_VALUES)[number];
+
+/** Una comparación fallida entre el valor recomputado y el persistido. */
+export const CalculoDiferenciaSchema = z.object({
+  campo: z.string(),
+  esperado: z.coerce.number().nullish(),
+  registrado: z.coerce.number().nullish(),
+  diferencia: z.coerce.number().nullish(),
+});
+export type CalculoDiferencia = z.infer<typeof CalculoDiferenciaSchema>;
+
+/** Bloque `calculo` de una candidata (anidado, read-only, advisory). */
+export const CalculoCandidataSchema = z.object({
+  estado: z.enum(CALCULO_ESTADO_VALUES),
+  motivo: z.string(),
+  estrategia_cotizacion: z.string().nullish(),
+  diferencias: z.array(CalculoDiferenciaSchema).default([]),
+});
+export type CalculoCandidata = z.infer<typeof CalculoCandidataSchema>;
+
 // ── Candidata item (from GET /delegados/candidatas) ────────────────────────────
 export const CandidataDelegadoSchema = z.object({
   id: z.string(), // = liquidacion_general_id (UUID string)
@@ -57,6 +115,15 @@ export const CandidataDelegadoSchema = z.object({
   delegado_operacion_id: z.string(), // UUID string of DelegadoOperacion
   liquidacion_especifica_numero: z.coerce.number().int().nullish(), // numero from specific model
   comprobante_activo: LiquidacionComprobanteMinimalSchema.nullish(), // activo=True comprobante
+  /**
+   * Estado advisory del cálculo (read-only).
+   *
+   * El endpoint de candidatas SIEMPRE lo envía. Es `nullish` porque las
+   * candidatas que el frontend SINTETIZA en modo edición (a partir de un RH
+   * ya persistido) no lo traen: en ese caso no se muestra ningún icono en
+   * lugar de fingir un veredicto.
+   */
+  calculo: CalculoCandidataSchema.nullish(),
 });
 
 export type CandidataDelegado = z.infer<typeof CandidataDelegadoSchema>;

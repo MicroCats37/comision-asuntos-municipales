@@ -1608,17 +1608,24 @@ class LiquidacionGeneralCoreService:
         )
 
     def _build_entidad_result(self, proyecto) -> Optional[EntidadResult]:
-        """Builds EntidadResult from denormalized fields on the proyecto ORM."""
-        if (
-            hasattr(proyecto, "entidad_razon_social")
-            and proyecto.entidad_razon_social
-        ):
-            return EntidadResult(
-                razon_social=proyecto.entidad_razon_social,
-                tipo_documento=getattr(proyecto, "entidad_tipo_documento", None) or "",
-                numero_documento=getattr(proyecto, "entidad_numero_documento", None) or "",
-            )
-        return None
+        """
+        Builds EntidadResult from denormalized fields on the proyecto ORM.
+
+        The identity is only complete when BOTH the document number and the
+        social reason are present. Legacy projects may carry one of them (or
+        neither); exposing a partial entity would require inventing placeholder
+        values, so the entity is left absent and the presenter reports
+        `entidad: null`.
+        """
+        numero_documento = getattr(proyecto, "entidad_numero_documento", None)
+        razon_social = getattr(proyecto, "entidad_razon_social", None)
+        if not numero_documento or not razon_social:
+            return None
+        return EntidadResult(
+            razon_social=razon_social,
+            tipo_documento=getattr(proyecto, "entidad_tipo_documento", None) or "",
+            numero_documento=numero_documento,
+        )
 
     def _build_proyecto_result(
         self, proyecto, entidad_result: Optional[EntidadResult]
@@ -1631,6 +1638,11 @@ class LiquidacionGeneralCoreService:
             direccion=proyecto.direccion,
             urbanizacion=proyecto.urbanizacion,
             distrito=distrito_result,
+            # Denormalized entity snapshot: the presenter decides whether the
+            # identity is complete enough to be exposed.
+            entidad_tipo_documento=getattr(proyecto, "entidad_tipo_documento", None),
+            entidad_numero_documento=getattr(proyecto, "entidad_numero_documento", None),
+            entidad_razon_social=getattr(proyecto, "entidad_razon_social", None),
             entidad=entidad_result,
         )
 

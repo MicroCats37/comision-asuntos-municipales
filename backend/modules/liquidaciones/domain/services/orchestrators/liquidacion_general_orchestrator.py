@@ -223,7 +223,7 @@ class LiquidacionGeneralOrchestrator:
                     tipo_documento=ent_tipo or "",
                     numero_documento=ent_numero or "",
                     razon_social=ent_razon or "",
-                ) if (ent_tipo or ent_numero or ent_razon) else None,
+                ) if (ent_numero and ent_razon) else None,
             ),
             contacto=contacto_result,
             tipo_liquidacion=(

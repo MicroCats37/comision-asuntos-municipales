@@ -52,6 +52,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { handleApiError, notify } from "@/errors";
+import { CalculoEstadoCandidataIcon } from "@/features/finanzas/components/CalculoEstadoCandidataIcon";
 import type { DelegadoOperacionSelection } from "@/features/finanzas/components/fields/DelegadoOperacionSmartField";
 import { DelegadoOperacionSmartField } from "@/features/finanzas/components/fields/DelegadoOperacionSmartField";
 import {
@@ -1778,13 +1779,17 @@ export function RhDelegadoMensualModal({
           ) : (
             <div className="rounded-xl border border-border bg-card overflow-hidden">
               {/* Header row — always visible above rows */}
-              <div className="grid grid-cols-[auto_repeat(5,minmax(0,1fr))_auto] items-center gap-3 px-3 py-2 bg-muted/40 border-b border-border text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+              <div className="grid grid-cols-[auto_repeat(5,minmax(0,1fr))_auto_auto] items-center gap-3 px-3 py-2 bg-muted/40 border-b border-border text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
                 <div className="w-6 shrink-0" />
                 <div className="w-24 shrink-0">Expediente</div>
                 <div className="w-20 shrink-0">N° Liq.</div>
                 <div className="flex-1 min-w-0">Comprobante</div>
                 <div className="flex-1 min-w-0">Especialidad</div>
                 <div className="w-20 shrink-0 text-right">Monto</div>
+                <div
+                  className="w-8 shrink-0 text-center"
+                  title="Estado del cálculo"
+                />
                 <div className="w-8 shrink-0" />
               </div>
               <ScrollArea>
@@ -1793,7 +1798,7 @@ export function RhDelegadoMensualModal({
                   .map((c) => (
                     <div
                       key={c.id}
-                      className="grid grid-cols-[auto_repeat(5,minmax(0,1fr))_auto] items-center gap-3 px-3 py-2 border-b border-border/50 last:border-b-0 hover:bg-muted/30 transition-all duration-150"
+                      className="grid grid-cols-[auto_repeat(5,minmax(0,1fr))_auto_auto] items-center gap-3 px-3 py-2 border-b border-border/50 last:border-b-0 hover:bg-muted/30 transition-all duration-150"
                     >
                       <Checkbox
                         id={`card-${c.id}`}
@@ -1866,6 +1871,12 @@ export function RhDelegadoMensualModal({
                             ? `S/ ${c.sub_total.toFixed(2)}`
                             : "—"}
                         </p>
+                      </div>
+
+                      <div className="w-8 shrink-0 flex items-center justify-center">
+                        {c.calculo ? (
+                          <CalculoEstadoCandidataIcon calculo={c.calculo} />
+                        ) : null}
                       </div>
 
                       <button

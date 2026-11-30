@@ -83,6 +83,40 @@ class LiquidacionGeneralPresenter:
         return [LiquidacionGeneralPresenter._map_comprobante(r) for r in results]
 
     @staticmethod
+    def _build_entidad_out(proyecto) -> Optional[EntidadInlineSchema]:
+        """
+        Construye la entidad inline del proyecto desde su snapshot denormalizado.
+
+        La entidad sólo se expone cuando la identidad está COMPLETA: número de
+        documento Y razón social. Los proyectos legacy pueden tener uno de
+        ellos (o ninguno) —por ejemplo `SIN_DOCUMENTO`/`00000000` sin razón
+        social— y emitir una entidad parcial exigiría inventar placeholders,
+        así que se reporta `entidad: null`.
+
+        Fallback: algunos DTOs sólo exponen la entidad anidada; en ese caso se
+        leen sus campos.
+        """
+        ent_tipo = getattr(proyecto, "entidad_tipo_documento", None)
+        ent_numero = getattr(proyecto, "entidad_numero_documento", None)
+        ent_razon = getattr(proyecto, "entidad_razon_social", None)
+
+        if ent_numero is None and ent_razon is None:
+            nested = getattr(proyecto, "entidad", None)
+            if nested is not None:
+                ent_tipo = ent_tipo or getattr(nested, "tipo_documento", None)
+                ent_numero = getattr(nested, "numero_documento", None)
+                ent_razon = getattr(nested, "razon_social", None)
+
+        if not ent_numero or not ent_razon:
+            return None
+
+        return EntidadInlineSchema(
+            tipo_documento=ent_tipo,
+            numero_documento=ent_numero,
+            razon_social=ent_razon,
+        )
+
+    @staticmethod
     def _map_result_to_output(result: LiquidacionGeneralResult) -> LiquidacionGeneralOutput:
         """Maps a single LiquidacionGeneralResult to LiquidacionGeneralOutput."""
         general = result
@@ -111,16 +145,7 @@ class LiquidacionGeneralPresenter:
 
         # Build entidad output using denormalized proyecto.entidad_* fields (safe getattr)
         # Pattern: use getattr with None default, then create schema only if value exists
-        ent_tipo = getattr(general.proyecto, 'entidad_tipo_documento', None)
-        ent_numero = getattr(general.proyecto, 'entidad_numero_documento', None)
-        ent_razon = getattr(general.proyecto, 'entidad_razon_social', None)
-        entidad_out = None
-        if ent_tipo or ent_numero or ent_razon:
-            entidad_out = EntidadInlineSchema(
-                tipo_documento=ent_tipo or "",
-                numero_documento=ent_numero or "",
-                razon_social=ent_razon or "",
-            )
+        entidad_out = LiquidacionGeneralPresenter._build_entidad_out(general.proyecto)
 
         # Build proyecto output
         proyecto_out = ProyectoOutput(
@@ -281,22 +306,7 @@ class LiquidacionGeneralPresenter:
             )
 
         # Build entidad output (supports both denormalized fields and nested entidad object)
-        entidad_out = None
-        ent_tipo = getattr(general.proyecto, 'entidad_tipo_documento', None) or (
-            general.proyecto.entidad.tipo_documento if general.proyecto.entidad else None
-        )
-        ent_numero = getattr(general.proyecto, 'entidad_numero_documento', None) or (
-            general.proyecto.entidad.numero_documento if general.proyecto.entidad else None
-        )
-        ent_razon = getattr(general.proyecto, 'entidad_razon_social', None) or (
-            general.proyecto.entidad.razon_social if general.proyecto.entidad else None
-        )
-        if ent_tipo or ent_numero or ent_razon:
-            entidad_out = EntidadInlineSchema(
-                tipo_documento=ent_tipo or "",
-                numero_documento=ent_numero or "",
-                razon_social=ent_razon or "",
-            )
+        entidad_out = LiquidacionGeneralPresenter._build_entidad_out(general.proyecto)
 
         # Build proyecto output
         proyecto_out = ProyectoOutput(

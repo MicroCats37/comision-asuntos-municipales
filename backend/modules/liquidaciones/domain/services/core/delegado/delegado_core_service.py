@@ -47,6 +47,34 @@ class DelegadoCoreService:
     ORM puro — sin lógica de negocio.
     """
 
+    @staticmethod
+    def _prefetch_candidatas(qs):
+        """
+        Precarga las relaciones de las candidatas (y sus snapshots de cálculo).
+
+        `CalculoEstadoCandidataService` clasifica el cálculo de cada fila a
+        partir de los datos persistidos. Sin este prefetch, clasificar una
+        página costaría 2-3 queries EXTRA POR FILA (N+1). Con el prefetch son
+        3 queries por PÁGINA, constantes respecto al tamaño de la página.
+
+        No cambia la semántica de la consulta: sólo agrega JOINs y prefetches.
+        """
+        return qs.select_related(
+            "tipo_liquidacion",
+            "municipalidad",
+            "proyecto",
+            # Snapshots del motor PO (padre OneToOne inverso).
+            "liquidacion_porcentaje_obra",
+            # Referencias históricas de IGV/UIT (nunca las vigentes de hoy).
+            "igv_id",
+            "uit_id",
+        ).prefetch_related(
+            "comprobantes",
+            "liquidacion_porcentaje_obra__detalles",
+            "liquidacion_porcentaje_obra__acumulacion",
+            "liquidacion_m2",
+        )
+
     def list_delegados_paginated(
         self,
         page: int,
@@ -1185,13 +1213,7 @@ class DelegadoCoreService:
         if tipo_codigo in PO_TIPOS_CON_DETALLE:
             qs = qs.filter(tiene_el_detalle=True)
 
-        qs = qs.select_related(
-            "tipo_liquidacion",
-            "municipalidad",
-            "proyecto",
-        ).prefetch_related(
-            "comprobantes",
-        )
+        qs = self._prefetch_candidatas(qs)
 
         # Aplicar filtro de rango de fechas en LiquidacionGeneral.fecha_registro
         if fecha_inicio:
@@ -1204,7 +1226,6 @@ class DelegadoCoreService:
             (liq, operacion.especialidad_revision, operacion.tipo, operacion)
             for liq in qs
         ]
-
     def get_candidatas_for_delegado_paginated(
         self,
         delegado: Delegado,
@@ -1283,13 +1304,7 @@ class DelegadoCoreService:
         if tipo_codigo in PO_TIPOS_CON_DETALLE:
             qs = qs.filter(tiene_el_detalle=True)
 
-        qs = qs.select_related(
-            "tipo_liquidacion",
-            "municipalidad",
-            "proyecto",
-        ).prefetch_related(
-            "comprobantes",
-        )
+        qs = self._prefetch_candidatas(qs)
 
         # Apply filters
         if expediente:

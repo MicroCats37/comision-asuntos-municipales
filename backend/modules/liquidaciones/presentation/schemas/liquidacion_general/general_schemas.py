@@ -58,7 +58,15 @@ class ProyectoOutput(BaseSchema):
     direccion: str = Field(..., description="Dirección del propietario")
     urbanizacion: Optional[str] = Field(None, description="Urbanización o habilitación urbana del proyecto")
     distrito: Optional[DistritoOutput] = Field(None, description="Distrito del proyecto")
-    entidad: EntidadInlineSchema = Field(..., description="Entidad propietaria")
+    entidad: Optional[EntidadInlineSchema] = Field(
+        None,
+        description=(
+            "Entidad propietaria. Es null cuando el proyecto no tiene identidad "
+            "completa: los registros legacy pueden tener el número de documento o "
+            "la razón social incompletos, y en ese caso no se inventa ningún valor "
+            "placeholder."
+        ),
+    )
 
 # --- Contacto (In/Out) ---
 class ContactoInlineSchema(BaseSchema):

@@ -195,6 +195,116 @@ def test_listado_general_conserva_la_total_real(
 
 
 @pytest.mark.django_db
+def test_listado_edificaciones_admite_entidad_legacy_incompleta(
+    auth_client,
+    liquidaciones_revisiones_del_mismo_proyecto,
+):
+    """Legacy projects without a social reason still produce a valid list item."""
+    _, revision = liquidaciones_revisiones_del_mismo_proyecto
+    revision.proyecto.entidad_razon_social = None
+    revision.proyecto.save(update_fields=["entidad_razon_social"])
+
+    response = auth_client.get(
+        f"/liquidaciones/edificaciones/?numero={revision.edificaciones.numero}"
+    )
+
+    assert response.status_code == 200, response.content
+    item = response.json()["data"]["items"][0]
+    assert item["liquidacion_general"]["proyecto"]["entidad"] is None
+
+
+@pytest.mark.django_db
+def test_listado_edificaciones_admite_entidad_legacy_sin_documento(
+    auth_client,
+    liquidaciones_revisiones_del_mismo_proyecto,
+):
+    """
+    Reproduce el 422 real: proyecto legacy con `SIN_DOCUMENTO`/`00000000` y razón
+    social nula. Antes la respuesta fallaba la validación de `ProyectoOutput`.
+    """
+    _, revision = liquidaciones_revisiones_del_mismo_proyecto
+    revision.proyecto.entidad_tipo_documento = "SIN_DOCUMENTO"
+    revision.proyecto.entidad_numero_documento = "00000000"
+    revision.proyecto.entidad_razon_social = None
+    revision.proyecto.save(
+        update_fields=[
+            "entidad_tipo_documento",
+            "entidad_numero_documento",
+            "entidad_razon_social",
+        ]
+    )
+
+    response = auth_client.get(
+        f"/liquidaciones/edificaciones/?page=1&page_size=20&numero={revision.edificaciones.numero}"
+    )
+
+    assert response.status_code == 200, response.content
+    item = response.json()["data"]["items"][0]
+    assert item["liquidacion_general"]["proyecto"]["entidad"] is None
+
+
+@pytest.mark.django_db
+def test_listado_generales_no_inventa_razon_social_de_entidad_legacy(
+    auth_client,
+    liquidaciones_revisiones_del_mismo_proyecto,
+):
+    """
+    El listado general comparte el contrato: si falta la razón social, la
+    entidad se expone como `null` en lugar de una razón social vacía inventada.
+    """
+    revision_1, revision_3 = liquidaciones_revisiones_del_mismo_proyecto
+    for revision in (revision_1, revision_3):
+        revision.proyecto.entidad_razon_social = None
+        revision.proyecto.save(update_fields=["entidad_razon_social"])
+
+    response = auth_client.get("/liquidaciones/generales/")
+
+    assert response.status_code == 200, response.content
+    items = response.json()["data"]["items"]
+    assert items, "Se esperaba al menos una liquidación en el listado"
+    for item in items:
+        assert item["proyecto"]["entidad"] is None
+
+
+@pytest.mark.django_db
+def test_detalle_edificaciones_reporta_entidad_null_legacy(
+    auth_client,
+    liquidaciones_revisiones_del_mismo_proyecto,
+):
+    """El detalle comparte contrato con el listado: `entidad: null`."""
+    revision_1, _ = liquidaciones_revisiones_del_mismo_proyecto
+    revision_1.proyecto.entidad_razon_social = None
+    revision_1.proyecto.save(update_fields=["entidad_razon_social"])
+
+    response = auth_client.get(f"/liquidaciones/edificaciones/{revision_1.id}")
+
+    assert response.status_code == 200, response.content
+    data = response.json()["data"]
+    assert data["liquidacion_general"]["proyecto"]["entidad"] is None
+
+
+@pytest.mark.django_db
+def test_entidad_completa_se_sigue_exponiendo(
+    auth_client,
+    liquidaciones_revisiones_del_mismo_proyecto,
+):
+    """Guard: una identidad completa sigue viajando con sus tres campos."""
+    revision_1, _ = liquidaciones_revisiones_del_mismo_proyecto
+
+    response = auth_client.get(
+        f"/liquidaciones/edificaciones/?numero={revision_1.edificaciones.numero}"
+    )
+
+    assert response.status_code == 200, response.content
+    entidad = response.json()["data"]["items"][0]["liquidacion_general"]["proyecto"]["entidad"]
+    assert entidad == {
+        "tipo_documento": "RUC",
+        "numero_documento": "20456789012",
+        "razon_social": "Propietario Test SAC",
+    }
+
+
+@pytest.mark.django_db
 def test_listados_ordenan_no_legacy_primero_y_por_numero_dentro_del_grupo(
     liquidaciones_revisiones_del_mismo_proyecto,
 ):

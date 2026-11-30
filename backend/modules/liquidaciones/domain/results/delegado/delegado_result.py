@@ -6,6 +6,7 @@ NO ORM imports. Pure Pydantic BaseModel domain objects.
 from pydantic import BaseModel
 from typing import Optional
 from datetime import date, datetime
+from decimal import Decimal
 
 
 class EspecialidadResult(BaseModel):
@@ -174,6 +175,35 @@ class ComprobanteActivoMinimal(BaseModel):
     fecha_emision: Optional[str] = None
 
 
+class CalculoDiferenciaResult(BaseModel):
+    """Domain DTO for a single failed reconciliation comparison.
+
+    ``esperado`` is the value recomputed from the persisted snapshots,
+    ``registrado`` is the value found in the database and ``diferencia`` is
+    ``esperado - registrado``.
+    """
+    campo: str
+    esperado: Optional[Decimal] = None
+    registrado: Optional[Decimal] = None
+    diferencia: Optional[Decimal] = None
+
+
+class CalculoCandidataResult(BaseModel):
+    """Domain DTO for the advisory calculation state of a candidate.
+
+    Contract (nested single object, per the user decision):
+        calculo: { estado, motivo, estrategia_cotizacion, diferencias[] }
+
+    ``estado`` is always present. ``motivo`` is a single machine code (the
+    frontend owns the human label). ``diferencias`` is only populated for
+    INCONSISTENTE.
+    """
+    estado: str
+    motivo: str
+    estrategia_cotizacion: Optional[str] = None
+    diferencias: list[CalculoDiferenciaResult] = []
+
+
 class CandidataResult(BaseModel):
     """Domain DTO for a candidate liquidacion."""
     id: str
@@ -189,6 +219,7 @@ class CandidataResult(BaseModel):
     delegado_operacion_id: str  # ID of the DelegadoOperacion this candidate belongs to
     liquidacion_especifica_numero: Optional[int] = None  # numero from specific model (Edificacion, HU, etc.)
     comprobante_activo: Optional[ComprobanteActivoMinimal] = None  # activo=True comprobante
+    calculo: CalculoCandidataResult  # advisory calculation state (read-only, additive)
 
 
 class DelegadoCandidatasResult(BaseModel):

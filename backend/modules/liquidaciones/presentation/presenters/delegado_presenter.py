@@ -500,12 +500,35 @@ class DelegadoPresenter:
                 delegado_operacion_id=uuid.UUID(c.delegado_operacion_id),
                 liquidacion_especifica_numero=c.liquidacion_especifica_numero,
                 comprobante_activo=comprobante_activo_out,
+                calculo=DelegadoPresenter._map_calculo_candidata(c.calculo),
             ))
-        
+
         return DelegadoCandidatasOut(
             delegado=DelegadoPresenter._map_liquidacion_delegado_delegado(domain_result.delegado),
             candidatas=candidatas,
             total=domain_result.total,
+        )
+
+    @staticmethod
+    def _map_calculo_candidata(calculo):
+        """Maps the nested `calculo` block (estado, motivo, estrategia, diferencias)."""
+        from modules.liquidaciones.presentation.schemas.delegado.delegado_batch_schemas import (
+            CalculoCandidataOut,
+            CalculoDiferenciaOut,
+        )
+        return CalculoCandidataOut(
+            estado=calculo.estado,
+            motivo=calculo.motivo,
+            estrategia_cotizacion=calculo.estrategia_cotizacion,
+            diferencias=[
+                CalculoDiferenciaOut(
+                    campo=d.campo,
+                    esperado=float(d.esperado) if d.esperado is not None else None,
+                    registrado=float(d.registrado) if d.registrado is not None else None,
+                    diferencia=float(d.diferencia) if d.diferencia is not None else None,
+                )
+                for d in calculo.diferencias
+            ],
         )
 
     @staticmethod
@@ -549,6 +572,7 @@ class DelegadoPresenter:
                 delegado_operacion_id=uuid.UUID(c.delegado_operacion_id),
                 liquidacion_especifica_numero=c.liquidacion_especifica_numero,
                 comprobante_activo=comprobante_activo_out,
+                calculo=DelegadoPresenter._map_calculo_candidata(c.calculo),
             ))
 
         return DelegadoCandidatasPaginatedOut(

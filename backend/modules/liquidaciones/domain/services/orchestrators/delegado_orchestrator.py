@@ -14,6 +14,9 @@ from ninja.errors import HttpError
 from modules.liquidaciones.domain.services.core.delegado.delegado_core_service import (
     DelegadoCoreService,
 )
+from modules.liquidaciones.domain.services.core.delegado.calculo_estado_candidata_service import (
+    CalculoEstadoCandidataService,
+)
 from modules.liquidaciones.domain.results.delegado.delegado_result import (
     PerfilIngenieroResult,
     DelegadoResult,
@@ -52,8 +55,13 @@ class DelegadoOrchestrator:
     def __init__(
         self,
         core_service: DelegadoCoreService,
+        calculo_service: CalculoEstadoCandidataService = None,
     ):
         self.core_service = core_service
+        # `calculo_service` lo resuelve el injector en producción; el fallback
+        # existe para las instanciaciones directas (tests) que no pasan el
+        # servicio explícitamente.
+        self.calculo_service = calculo_service or CalculoEstadoCandidataService()
 
     def _build_perfil_ingeniero_result(self, perfil) -> PerfilIngenieroResult:
         """Construye PerfilIngenieroResult a partir de un objeto ORM."""
@@ -426,6 +434,7 @@ class DelegadoOrchestrator:
                 delegado_operacion_id=str(op.id),
                 liquidacion_especifica_numero=liq_especifica_numero,
                 comprobante_activo=comprobante_activo,
+                calculo=self.calculo_service.clasificar(liq, especialidad.id),
             ))
 
         return DelegadoCandidatasResult(
@@ -639,6 +648,7 @@ class DelegadoOrchestrator:
                 delegado_operacion_id=str(op.id),
                 liquidacion_especifica_numero=liq_especifica_numero,
                 comprobante_activo=comprobante_activo,
+                calculo=self.calculo_service.clasificar(liq, especialidad.id),
             ))
 
         total_pages = math.ceil(total / page_size) if page_size > 0 else 0

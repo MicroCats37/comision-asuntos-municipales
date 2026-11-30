@@ -10,6 +10,7 @@ import { useLiquidacionDelegadosDetalle } from "../hooks/useLiquidacionDelegados
 import { useQuitarDelegadoLiquidacion } from "../hooks/useQuitarDelegadoLiquidacion";
 import type { LiquidacionGeneralOutput } from "../schemas/liquidacion-base.schema";
 import type { LiquidacionDelegadoDetalle } from "../schemas/liquidacion-delegado-detalle.schema";
+import { formatearDocumentoEntidad } from "../utils/entidad";
 import { getLiquidacionTipoInfo } from "../utils/liquidacionTipoInfo";
 import { LiquidacionCardShell } from "./cards/LiquidacionCardShell";
 import { DelegadoAsignacionFila } from "./DelegadoAsignacionFila";
@@ -232,11 +233,7 @@ export function LiquidacionDelegadoDetailModal({
             entidadNombre={
               entidad?.razon_social ?? proyecto?.nombre_propietario ?? "—"
             }
-            entidadDocumento={
-              entidad
-                ? `${entidad.tipo_documento} ${entidad.numero_documento}`
-                : null
-            }
+            entidadDocumento={formatearDocumentoEntidad(entidad) || null}
             proyectoNombre={
               liquidacionGeneral.denominacion_de_proyecto ??
               proyecto?.nombre_propietario ??

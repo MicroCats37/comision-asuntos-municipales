@@ -45,6 +45,7 @@ import { withLegacyRegistroFields } from "../../../schemas/liquidacion-legacy-re
 import { ESTRATEGIA_NORMAL } from "../../../schemas/liquidacion-po-estrategia.schema";
 import { canEditLiquidacion } from "../../../utils/canEditLiquidacion";
 import { toContactoInline } from "../../../utils/contacto";
+import { hidratarEntidadDesdeProyecto } from "../../../utils/entidad";
 import { hidratarEstrategiaDesdeItem } from "../../../utils/estrategiaCotizacion";
 import { formatPublicId } from "../../../utils/formatPublicId";
 import { resolveNumeroRevisionInicial } from "../../../utils/numeroRevision";
@@ -115,10 +116,10 @@ function buildInitialDataFromItem(
     direccion: lg.proyecto.direccion,
     distrito_id: lg.proyecto.distrito?.id ?? "",
     urbanizacion: lg.proyecto.urbanizacion ?? undefined,
-    entidad_tipo_documento:
-      lg.proyecto.entidad?.tipo_documento === "DNI" ? "DNI" : "RUC",
-    entidad_numero_documento: lg.proyecto.entidad?.numero_documento ?? "",
-    entidad_razon_social: lg.proyecto.entidad?.razon_social ?? "",
+    // La entidad puede venir `null` (legacy sin identidad completa): se
+    // rehidrata con defaults vacíos, sin inventar tipo de documento ni razón
+    // social.
+    ...hidratarEntidadDesdeProyecto(lg.proyecto),
     estrategia_cotizacion: estrategia.estrategia_cotizacion,
     valor_declarado: estrategia.valor_declarado,
     total_explicito: estrategia.total_explicito,

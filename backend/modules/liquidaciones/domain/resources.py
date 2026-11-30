@@ -25,7 +25,12 @@ from django.core.exceptions import ValidationError
 from import_export import fields, resources, widgets
 
 from modules.entidades.domain.models.municipalidad import Municipalidad
-from modules.liquidaciones.domain.constants import CategoriaIO, TipoDelegado
+from modules.liquidaciones.domain.constants import (
+    CategoriaIO,
+    DELEGADO_OPERACION_IMPORT_COLUMNS,
+    INSPECTOR_OPERACION_IMPORT_COLUMNS,
+    TipoDelegado,
+)
 from modules.liquidaciones.domain.models import (
     Delegado,
     DelegadoOperacion,
@@ -254,6 +259,10 @@ class DelegadoOperacionResource(resources.ModelResource):
 
     after_save_instance creates DelegadoOperacionPeriodo entries.
     """
+
+    #: Logical Excel columns (the ones a human types). Declared once so the
+    #: admin bulk grid and the XLSX template cannot drift from the importer.
+    IMPORT_COLUMNS = DELEGADO_OPERACION_IMPORT_COLUMNS
 
     # ── Virtual Excel columns (NOT model fields) ────────────────────────────────
     cip = fields.Field(
@@ -487,6 +496,10 @@ class InspectorOperacionResource(resources.ModelResource):
 
     after_save_instance creates InspectorOperacionPeriodo entries.
     """
+
+    #: Logical Excel columns (the ones a human types). Declared once so the
+    #: admin bulk grid and the XLSX template cannot drift from the importer.
+    IMPORT_COLUMNS = INSPECTOR_OPERACION_IMPORT_COLUMNS
 
     # ── Virtual Excel columns (NOT model fields) ────────────────────────────────
     cip = fields.Field(

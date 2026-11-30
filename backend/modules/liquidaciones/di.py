@@ -66,6 +66,9 @@ from modules.liquidaciones.presentation.presenters.liquidacion_especifico.liquid
 from modules.liquidaciones.domain.services.core.delegado.delegado_core_service import (
     DelegadoCoreService,
 )
+from modules.liquidaciones.domain.services.core.delegado.calculo_estado_candidata_service import (
+    CalculoEstadoCandidataService,
+)
 from modules.liquidaciones.domain.services.orchestrators.delegado_orchestrator import (
     DelegadoOrchestrator,
 )
@@ -211,6 +214,12 @@ class LiquidacionesModule(Module):
 
         # Core — Delegado
         binder.bind(DelegadoCoreService, to=DelegadoCoreService)
+
+        # Core — Delegado (clasificación advisory del cálculo de candidatas)
+        binder.bind(
+            CalculoEstadoCandidataService,
+            to=CalculoEstadoCandidataService,
+        )
 
         # Orchestrators — Delegado
         binder.bind(DelegadoOrchestrator, to=DelegadoOrchestrator)
