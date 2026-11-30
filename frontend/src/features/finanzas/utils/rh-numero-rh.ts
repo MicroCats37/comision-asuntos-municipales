@@ -19,6 +19,73 @@ export function esNumeroRhVacio(valor: string | null | undefined): boolean {
 }
 
 /**
+ * Interpreta un `numero_rh` como ORDINAL numérico.
+ *
+ * `numero_rh` es texto: "12" es un ordinal, "RH-001" es una ETIQUETA y "" no
+ * es un valor. Devuelve `null` para todo lo que no sea un entero positivo
+ * ("0" se considera ordinal, es un número válido aunque no se use).
+ */
+export function ordinalNumeroRh(
+  valor: string | null | undefined,
+): number | null {
+  if (valor == null) return null;
+  const texto = valor.trim();
+  if (!/^\d+$/.test(texto)) return null;
+  const numero = Number(texto);
+  return Number.isSafeInteger(numero) ? numero : null;
+}
+
+/**
+ * Ordena ascendentemente por `numero_rh` con desempate ESTABLE.
+ *
+ * Es el ÚNICO ordenador canónico del `numero_rh` en el frontend: lo usan la
+ * tabla de la card, el aplanado del Excel y la selección de edición, para que
+ * las tres vistas nunca diverjan.
+ *
+ * Reglas:
+ *  1. los ordinales numéricos van primero, de menor a mayor;
+ *  2. las etiquetas ("RH-001") y los vacíos van al final;
+ *  3. dentro de un mismo grupo el orden es estable: se conserva el orden
+ *     original de los empatados. Si se entrega `getDesempate`, ese valor
+ *     numérico decide el desempate y, si tampoco empata, se recurre al orden
+ *     original.
+ */
+export function ordenarPorNumeroRh<T>(
+  items: readonly T[],
+  getNumeroRh: (item: T) => string | null | undefined,
+  getDesempate?: (item: T) => number | null | undefined,
+): T[] {
+  const entradas = items.map((item, index) => ({
+    item,
+    index,
+    ordinal: ordinalNumeroRh(getNumeroRh(item)),
+  }));
+
+  const desempate = (a: (typeof entradas)[number], b: (typeof entradas)[number]) => {
+    if (getDesempate) {
+      const valorA = getDesempate(a.item);
+      const valorB = getDesempate(b.item);
+      if (valorA !== valorB) {
+        if (valorA == null) return 1;
+        if (valorB == null) return -1;
+        return valorA - valorB;
+      }
+    }
+    return a.index - b.index;
+  };
+
+  return entradas
+    .sort((a, b) => {
+      if (a.ordinal === null && b.ordinal === null) return desempate(a, b);
+      if (a.ordinal === null) return 1;
+      if (b.ordinal === null) return -1;
+      if (a.ordinal !== b.ordinal) return a.ordinal - b.ordinal;
+      return desempate(a, b);
+    })
+    .map((entrada) => entrada.item);
+}
+
+/**
  * Propone el siguiente ordinal a partir de los valores ya seleccionados.
  *
  * Se toma el MAYOR entero positivo válido entre los valores actuales y se

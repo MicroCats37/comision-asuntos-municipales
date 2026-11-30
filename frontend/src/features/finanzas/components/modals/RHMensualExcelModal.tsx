@@ -10,12 +10,17 @@
  * Paso 1 — Filtros: el año (periodo) y el mes son obligatorios; el CIP y la
  *          municipalidad son opcionales.
  * Paso 2 — Registros: se consulta el conjunto COMPLETO del periodo con
- *          `sin_paginacion=true` y se ofrece la descarga (una fila por recibo).
+ *          `sin_paginacion=true` y se ofrecen las descargas.
+ *
+ * En Delegado hay DOS descargas: el detalle (una fila por liquidación, con el
+ * NRO RH, la municipalidad, el tipo de liquidación y la especialidad) y los
+ * totales por ingeniero-municipalidad. En Inspector solo el detalle.
  *
  * El listado principal NO cambia: sigue paginado y con filtros opcionales.
  */
 import {
   Building2,
+  Calculator,
   Calendar,
   FileSpreadsheet,
   Filter,
@@ -40,6 +45,7 @@ import {
   buildRhMensualDelegadosRows,
   buildRhMensualInspectoresRows,
   exportRhMensualDelegadosExcel,
+  exportRhMensualDelegadosTotalesExcel,
   exportRhMensualInspectoresExcel,
 } from "@/features/finanzas/utils/export-rh-mensual-excel";
 import { formatCurrency } from "@/features/liquidaciones/components/liquidacion-ui";
@@ -158,8 +164,8 @@ export function RHMensualExcelModal({
 
   const vistaPrevia = useMemo(
     () =>
-      filasDetalle.slice(0, 8).map((fila) => ({
-        id: `${fila["N° RH"]}-${fila.Expediente}-${fila.Item}`,
+      filasDetalle.slice(0, 8).map((fila, index) => ({
+        id: `${fila.Expediente ?? ""}-${fila["Nro Liq."] ?? ""}-${index}`,
         persona: String(fila.Delegado ?? fila.Inspector ?? "—"),
         expediente: String(fila.Expediente ?? "—"),
         periodo: `${fila.Periodo ?? ""}/${String(fila.Mes ?? "").padStart(2, "0")}`,
@@ -215,6 +221,22 @@ export function RHMensualExcelModal({
     periodoNum,
   ]);
 
+  /**
+   * SEGUNDA descarga (solo Delegado): totales por ingeniero-municipalidad.
+   */
+  const handleDescargarTotales = useCallback(() => {
+    if (!hayPeriodo || !hayMes || filasDetalle.length === 0) return;
+    const contexto = { periodo: periodoNum as number, mes: mesNum as number };
+    exportRhMensualDelegadosTotalesExcel(consultaDelegados.items, contexto);
+  }, [
+    consultaDelegados.items,
+    filasDetalle.length,
+    hayMes,
+    hayPeriodo,
+    mesNum,
+    periodoNum,
+  ]);
+
   const titulo = esDelegados
     ? "Exportar RH Mensual - Delegados"
     : "Exportar RH Mensual - Inspectores";
@@ -228,6 +250,28 @@ export function RHMensualExcelModal({
       >
         Ver recibos
       </Button>
+    ) : esDelegados ? (
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          className="gap-2 h-10 rounded-xl font-semibold"
+          onClick={handleDescargarTotales}
+          disabled={isLoading || filasDetalle.length === 0}
+        >
+          <Calculator className="h-4 w-4" />
+          Descargar Totales
+        </Button>
+        <Button
+          type="button"
+          className="gap-2 h-10 rounded-xl font-semibold"
+          onClick={handleDescargar}
+          disabled={isLoading || filasDetalle.length === 0}
+        >
+          <FileSpreadsheet className="h-4 w-4" />
+          Descargar Excel
+        </Button>
+      </div>
     ) : (
       <Button
         type="button"

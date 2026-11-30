@@ -16,6 +16,7 @@ import type {
   ReciboHonorarioInspectorMensual,
 } from "@/features/finanzas/schemas/recibo-honorario.schema";
 import { safeFilePart } from "./export-rh-detalle-excel";
+import { ordenarPorNumeroRh } from "./rh-numero-rh";
 
 type ExcelRow = Record<string, string | number>;
 
@@ -42,26 +43,52 @@ function descargarLibro(
 const suma = (filas: ExcelRow[], clave: string) =>
   filas.reduce((acc, fila) => acc + (Number(fila[clave]) || 0), 0);
 
+/** Columnas de importe del detalle de Delegado (hoja 1). */
+const COLUMNAS_IMPORTE_DELEGADOS = [
+  "Total liquidacion",
+  "Sub total liquidacion",
+  "Importe bruto",
+  "Renta CIP",
+  "Aporte CODEMU",
+  "Fondo común",
+  "Neto honorario",
+] as const;
+
 /**
  * Aplana los RH de Delegado en una fila por liquidación.
+ *
+ * El detalle lleva el CONTEXTO completo de la operatividad (municipalidad,
+ * tipo de liquidación y especialidad) y el `numero_rh` de la fila. Los
+ * detalles de cada RH se ordenan con el ordenador canónico por `numero_rh`
+ * (mismo que la card), de modo que el archivo y la pantalla no diverjan.
  */
 export function buildRhMensualDelegadosRows(
   rows: ReciboHonorarioDelegadoMensual[],
 ): ExcelRow[] {
   const salida: ExcelRow[] = [];
-  let item = 0;
 
   for (const rh of rows) {
     const persona = rh.delegado?.nombre_completo ?? "";
     const cip = rh.delegado?.cip ?? "";
+    const contexto = rh.delegado_operacion_context;
+    const municipalidad = contexto?.municipalidad_nombre ?? "";
+    const tipoLiquidacion = contexto?.tipo_liquidacion_nombre ?? "";
+    const especialidad = contexto?.especialidad_nombre ?? "";
 
-    for (const det of rh.detalles ?? []) {
-      item += 1;
+    const detalles = ordenarPorNumeroRh(
+      rh.detalles ?? [],
+      (detalle) => detalle.numero_rh,
+      (detalle) => detalle.liquidacion_especifica_numero,
+    );
+
+    for (const det of detalles) {
       salida.push({
-        Item: item,
-        "N° RH": rh.numero ?? "",
+        "NRO RH": det.numero_rh ?? "",
         Delegado: persona,
         CIP: cip,
+        Municipalidad: municipalidad,
+        "Tipo de liquidación": tipoLiquidacion,
+        Especialidad: especialidad,
         Periodo: rh.periodo ?? "",
         Mes: rh.mes ?? "",
         "Nro Liq.": det.liquidacion_especifica_numero ?? "",
@@ -85,6 +112,110 @@ export function buildRhMensualDelegadosRows(
   }
 
   return salida;
+}
+
+/** Acumulador interno de un grupo (CIP, Municipalidad) de la hoja de totales. */
+interface GrupoTotales {
+  cip: string;
+  delegado: string;
+  municipalidad: string;
+  liquidaciones: number;
+  totalLiquidacion: number;
+  subTotalLiquidacion: number;
+  impBruto: number;
+  rentaCip: number;
+  aporteCodemu: number;
+  fondoComun: number;
+  netoHonorario: number;
+}
+
+/**
+ * Totales por INGENIERO-MUNICIPALIDAD: una fila por (CIP, Municipalidad) y una
+ * fila final de TOTAL GENERAL.
+ *
+ * La municipalidad es la de la operatividad del RH (`delegado_operacion_context`).
+ * Los RH legacy sin operatividad se agrupan con municipalidad vacía (celda
+ * vacía, nunca 0) para no perder sus importes.
+ */
+export function buildRhMensualDelegadosTotalesRows(
+  rows: ReciboHonorarioDelegadoMensual[],
+): ExcelRow[] {
+  const grupos = new Map<string, GrupoTotales>();
+
+  for (const rh of rows) {
+    const detalles = rh.detalles ?? [];
+    // Un RH sin liquidaciones no aporta nada que totalizar: no crea grupo.
+    if (detalles.length === 0) continue;
+
+    const cip = rh.delegado?.cip ?? "";
+    const municipalidad =
+      rh.delegado_operacion_context?.municipalidad_nombre ?? "";
+    const clave = `${cip}|${municipalidad}`;
+
+    let grupo = grupos.get(clave);
+    if (!grupo) {
+      grupo = {
+        cip,
+        delegado: rh.delegado?.nombre_completo ?? "",
+        municipalidad,
+        liquidaciones: 0,
+        totalLiquidacion: 0,
+        subTotalLiquidacion: 0,
+        impBruto: 0,
+        rentaCip: 0,
+        aporteCodemu: 0,
+        fondoComun: 0,
+        netoHonorario: 0,
+      };
+      grupos.set(clave, grupo);
+    }
+
+    for (const det of detalles) {
+      grupo.liquidaciones += 1;
+      grupo.totalLiquidacion += det.total_liquidacion ?? 0;
+      grupo.subTotalLiquidacion += det.sub_total_liquidacion ?? 0;
+      grupo.impBruto += det.imp_bruto ?? 0;
+      grupo.rentaCip += det.renta_cip ?? 0;
+      grupo.aporteCodemu += det.aporte_codemu ?? 0;
+      grupo.fondoComun += det.fondo_comun ?? 0;
+      grupo.netoHonorario += det.neto_honorario ?? 0;
+    }
+  }
+
+  const ordenados = [...grupos.values()].sort((a, b) => {
+    if (a.cip !== b.cip) return a.cip.localeCompare(b.cip);
+    if (a.delegado !== b.delegado) return a.delegado.localeCompare(b.delegado);
+    return a.municipalidad.localeCompare(b.municipalidad);
+  });
+
+  const salida: ExcelRow[] = ordenados.map((grupo) => ({
+    CIP: grupo.cip,
+    Delegado: grupo.delegado,
+    Municipalidad: grupo.municipalidad,
+    "N° Liquidaciones": grupo.liquidaciones,
+    "Total liquidacion": grupo.totalLiquidacion,
+    "Sub total liquidacion": grupo.subTotalLiquidacion,
+    "Importe bruto": grupo.impBruto,
+    "Renta CIP": grupo.rentaCip,
+    "Aporte CODEMU": grupo.aporteCodemu,
+    "Fondo común": grupo.fondoComun,
+    "Neto honorario": grupo.netoHonorario,
+  }));
+
+  const general: ExcelRow = {
+    CIP: "",
+    Delegado: "TOTAL GENERAL",
+    Municipalidad: "",
+    "N° Liquidaciones": ordenados.reduce(
+      (acc, grupo) => acc + grupo.liquidaciones,
+      0,
+    ),
+  };
+  for (const clave of COLUMNAS_IMPORTE_DELEGADOS) {
+    general[clave] = suma(salida, clave);
+  }
+
+  return [...salida, general];
 }
 
 /**
@@ -145,10 +276,12 @@ export function exportRhMensualDelegadosExcel(
   const detalle = buildRhMensualDelegadosRows(rows);
 
   const totales: ExcelRow = {
-    Item: "",
-    "N° RH": "",
+    "NRO RH": "",
     Delegado: "TOTALES",
     CIP: "",
+    Municipalidad: "",
+    "Tipo de liquidación": "",
+    Especialidad: "",
     Periodo: periodoLabel(periodo.periodo, periodo.mes),
     Mes: periodo.mes,
     "Nro Liq.": "",
@@ -159,15 +292,7 @@ export function exportRhMensualDelegadosExcel(
     Dictamen: "",
     "Fecha presentacion": "",
   };
-  for (const clave of [
-    "Total liquidacion",
-    "Sub total liquidacion",
-    "Importe bruto",
-    "Renta CIP",
-    "Aporte CODEMU",
-    "Fondo común",
-    "Neto honorario",
-  ]) {
+  for (const clave of COLUMNAS_IMPORTE_DELEGADOS) {
     totales[clave] = suma(detalle, clave);
   }
 
@@ -175,6 +300,25 @@ export function exportRhMensualDelegadosExcel(
     [...detalle, totales],
     "RH Mensual Delegados",
     `rh-mensual-delegados-${periodoLabel(periodo.periodo, periodo.mes)}.xlsx`,
+  );
+}
+
+/**
+ * Exporta los TOTALES por ingeniero-municipalidad de los RH de Delegado.
+ *
+ * Es una SEGUNDA descarga: un archivo aparte con una fila por (CIP,
+ * Municipalidad) y una fila final de TOTAL GENERAL.
+ */
+export function exportRhMensualDelegadosTotalesExcel(
+  rows: ReciboHonorarioDelegadoMensual[],
+  periodo: RhMensualExcelPeriodo,
+): void {
+  const totales = buildRhMensualDelegadosTotalesRows(rows);
+
+  descargarLibro(
+    totales,
+    "Totales Delegado Municipalidad",
+    `rh-mensual-delegados-totales-${periodoLabel(periodo.periodo, periodo.mes)}.xlsx`,
   );
 }
 

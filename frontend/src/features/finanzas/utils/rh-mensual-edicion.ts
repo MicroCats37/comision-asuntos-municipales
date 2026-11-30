@@ -15,6 +15,7 @@ import type {
   DelegadoSelectionEntry,
   InspectorSelectionEntry,
 } from "../stores/rh-selection.store";
+import { ordenarPorNumeroRh } from "./rh-numero-rh";
 
 /**
  * Operatividad vigente del RH reconstruida desde el contexto del listado.
@@ -144,7 +145,19 @@ export function buildDelegadoEditSelection(
     });
   }
 
-  return { entries, unresolved: unresolvedDetails.length, unresolvedDetails };
+  // Orden canónico por `numero_rh`: los ordinales numéricos primero (de menor
+  // a mayor) y las etiquetas al final, con desempate estable. Es el MISMO
+  // ordenador que usan la card y el Excel, para que las tres vistas coincidan.
+  const orderedEntries = ordenarPorNumeroRh(
+    entries,
+    (entry) => entry.cotizarItem.numero_rh,
+  );
+
+  return {
+    entries: orderedEntries,
+    unresolved: unresolvedDetails.length,
+    unresolvedDetails,
+  };
 }
 
 /**

@@ -71,3 +71,47 @@ describe("ReciboHonorarioDelegadoMensualCard — acción Eliminar", () => {
     expect(onDelete).toHaveBeenCalledWith(item.id, item.delegado.cip);
   });
 });
+
+describe("ReciboHonorarioDelegadoMensualCard — orden de los detalles", () => {
+  const detalle = (expediente: string, numeroRh: string | null) => ({
+    detalle_id: `det-${expediente}`,
+    liquidacion_delegado_id: `asig-${expediente}`,
+    expediente,
+    fecha_revision: "2026-10-20",
+    numero_revision: 1,
+    total_liquidacion: 1000,
+    sub_total_liquidacion: 1000,
+    numero_rh: numeroRh,
+    imp_bruto: 1000,
+    renta_cip: 250,
+    aporte_codemu: 50,
+    fondo_comun: 100,
+    neto_honorario: 600,
+    periodo: 2026,
+    mes: 10,
+    dictamen_revision: "FAVORABLE",
+    fecha_presentacion: "2026-10-15",
+    liquidacion_especifica_numero: 100,
+    comprobante_activo: null,
+  });
+
+  const itemConDetalles = {
+    ...item,
+    detalles: [
+      detalle("EXP-3", "3"),
+      detalle("EXP-1", "1"),
+      detalle("EXP-2", "2"),
+    ],
+  } as unknown as ReciboHonorarioDelegadoMensual;
+
+  it("ordena la tabla de detalles por NRO RH ascendente", () => {
+    render(<ReciboHonorarioDelegadoMensualCard item={itemConDetalles} />);
+
+    const filas = screen.getAllByRole("row");
+    // 0 = encabezado; 1..3 = detalles; la última es la de totales.
+    expect(filas[1]).toHaveTextContent("EXP-1");
+    expect(filas[2]).toHaveTextContent("EXP-2");
+    expect(filas[3]).toHaveTextContent("EXP-3");
+  });
+});
+

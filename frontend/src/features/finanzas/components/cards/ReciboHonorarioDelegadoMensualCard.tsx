@@ -24,6 +24,7 @@ import {
 import { RhDelegadoVariablesCalculo } from "@/features/finanzas/components/RhDelegadoVariablesCalculo";
 import { printRhDelegadoMensual } from "@/features/finanzas/pdf/printRhDelegadoMensual";
 import type { ReciboHonorarioDelegadoMensual } from "@/features/finanzas/schemas/recibo-honorario.schema";
+import { ordenarPorNumeroRh } from "@/features/finanzas/utils/rh-numero-rh";
 import {
   formatCurrency,
   formatDate,
@@ -44,6 +45,17 @@ export function ReciboHonorarioDelegadoMensualCard({
   const del = item.delegado;
   const totales = item.totales;
   const detalles = item.detalles || [];
+  /**
+   * Orden canónico de la tabla: por `numero_rh` ascendente (ordinales
+   * numéricos primero, etiquetas al final) con desempate estable por número
+   * de liquidación. Es el MISMO ordenador que usa el Excel, para que la card y
+   * el archivo nunca diverjan.
+   */
+  const detallesOrdenados = ordenarPorNumeroRh(
+    detalles,
+    (detalle) => detalle.numero_rh,
+    (detalle) => detalle.liquidacion_especifica_numero,
+  );
   const liquidacionesCount = detalles.length;
   const vc = item.variables_calculo;
   const pctRenta =
@@ -260,7 +272,7 @@ export function ReciboHonorarioDelegadoMensualCard({
                 </tr>
               </thead>
               <tbody>
-                {detalles.map((detalle, index) => {
+                {detallesOrdenados.map((detalle, index) => {
                   const comp = detalle.comprobante_activo;
                   const compLabel = comp
                     ? `${comp.tipo_comprobante ?? ""} ${
@@ -341,7 +353,7 @@ export function ReciboHonorarioDelegadoMensualCard({
                   </td>
                   <td className="border-b border-border px-2 py-1.5 text-right whitespace-nowrap">
                     {formatCurrency(
-                      detalles.reduce(
+                      detallesOrdenados.reduce(
                         (sum, d) => sum + (d.total_liquidacion ?? 0),
                         0,
                       ),
@@ -349,7 +361,7 @@ export function ReciboHonorarioDelegadoMensualCard({
                   </td>
                   <td className="border-b border-border px-2 py-1.5 text-right whitespace-nowrap">
                     {formatCurrency(
-                      detalles.reduce(
+                      detallesOrdenados.reduce(
                         (sum, d) => sum + (d.sub_total_liquidacion ?? 0),
                         0,
                       ),
@@ -357,7 +369,10 @@ export function ReciboHonorarioDelegadoMensualCard({
                   </td>
                   <td className="border-b border-border px-2 py-1.5 text-right whitespace-nowrap">
                     {formatCurrency(
-                      detalles.reduce((sum, d) => sum + (d.imp_bruto ?? 0), 0),
+                      detallesOrdenados.reduce(
+                        (sum, d) => sum + (d.imp_bruto ?? 0),
+                        0,
+                      ),
                     )}
                   </td>
                   <td className="border-b border-border px-2 py-1.5 text-right text-destructive whitespace-nowrap">

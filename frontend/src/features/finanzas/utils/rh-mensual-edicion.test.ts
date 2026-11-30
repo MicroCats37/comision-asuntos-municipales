@@ -202,6 +202,34 @@ describe("buildDelegadoEditSelection — preselección del RH de delegado", () =
     expect(unresolved).toBe(0);
   });
 
+  it("ordena las liquidaciones persistidas por NRO ORD y conserva el orden de las ausentes", () => {
+    const rh = buildDelegadoRh();
+    rh.detalles = [
+      { ...rh.detalles[0], detalle_id: "detalle-2", numero_rh: "2" },
+      { ...rh.detalles[0], detalle_id: "detalle-3", numero_rh: "3" },
+      { ...rh.detalles[0], detalle_id: "detalle-1", numero_rh: "1" },
+      { ...rh.detalles[0], detalle_id: "detalle-sin-orden", numero_rh: null },
+    ];
+    const rows = new Map<string, DetalleDelegadoRow>([
+      ["detalle-1", buildDetalleRow("detalle-1", "lg-1", "esp-1")],
+      ["detalle-2", buildDetalleRow("detalle-2", "lg-2", "esp-1")],
+      ["detalle-3", buildDetalleRow("detalle-3", "lg-3", "esp-1")],
+      [
+        "detalle-sin-orden",
+        buildDetalleRow("detalle-sin-orden", "lg-4", "esp-1"),
+      ],
+    ]);
+
+    const { entries } = buildDelegadoEditSelection(rh, rows);
+
+    expect(entries.map((entry) => entry.cotizarItem.numero_rh)).toEqual([
+      "1",
+      "2",
+      "3",
+      "",
+    ]);
+  });
+
   it("conserva el detalle_id persistido para que el PATCH conserve la fila", () => {
     const rows = new Map<string, DetalleDelegadoRow>([
       ["detalle-1", buildDetalleRow("detalle-1", "lg-1", "esp-1")],
