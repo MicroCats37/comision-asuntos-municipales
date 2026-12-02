@@ -4,6 +4,10 @@
 > Este documento explica el recorrido completo de una liquidación: desde la
 > pantalla hasta la persistencia, y qué efecto tiene la fecha sobre lo que se
 > cobra.
+>
+> La explicación de este recorrido **de cara al operador** está en el
+> [manual de usuario](../../manual-cam/MANUAL-USUARIO-CAM.md), apartado 5
+> («Ejemplos de cotización»): aquí vive la regla, allí el procedimiento.
 
 ## 1.1 Panorama
 
@@ -103,7 +107,10 @@ registradas en octubre de 2026 ya usan `costo_por_m2` = 0.2000 y el derecho
 1000.00 – 10 000.00, porque todas son posteriores al cambio de vigencia del
 2026-05-01.
 
-*Datos de desarrollo consultados: 2026-11-08 18:06 (UTC−05:00)*
+*Datos de desarrollo consultados: 2026-12-01 (UTC−05:00) — UIT 5500, IGV 18 %,
+tarifa Edificaciones 0.0005, derecho mínimo PO 110.00 (neto) / 129.80 (con
+IGV); reparto verificado contra los registros `8732d9c0`, `4e7ec9d0`,
+`3b80a08e` y `ca08ff0f`.*
 
 ## 1.4 Paso 2 — Los tres motores de cálculo
 
@@ -114,13 +121,22 @@ total    = área_solicitada × costo_por_m2        (el costo por m² ya incluye 
 subtotal = total / (1 + IGV_vigente)
 ```
 
-En el camino de registro histórico, el total se acota antes de derivar el
-subtotal:
+En **todos** los caminos —alta, nueva revisión, relacionada, registro histórico
+y cotización en vivo— el total se acota antes de derivar el subtotal:
 
 ```
 si total <  derecho_minimo  →  total = derecho_minimo
 si total >  derecho_maximo  →  total = derecho_maximo
 ```
+
+El acotado se aplica en los cuatro puntos del orquestador de Habilitación
+Urbana (creación, relacionada, nueva revisión y cotización en vivo):
+`liquidacion_habilitacion_urbana_orchestrator.py:150-160`, `:259-268`,
+`:359-368` y `:464-474`. El subtotal se **re-deriva** del total ya acotado,
+por eso `subtotal + IGV == total` siempre cierra.
+
+La única excepción es el **modo manual** (`/edge`), que no aplica tarifa ni
+derecho: su importe se carga a mano (§1.5).
 
 **Ejemplo real 1 — área dentro del rango.** Liquidación de Habilitación Urbana
 registrada el 2026-10-27:
@@ -162,7 +178,10 @@ Urbana registrada el 2026-10-19:
 Comprobación: `4 745.39 × 0.2000 = 949.08`, que se eleva al
 `derecho_minimo` de 1 000.00; y `1 000.00 / 1.18 = 847.46`.
 
-*Datos de desarrollo consultados: 2026-11-08 18:06 (UTC−05:00)*
+*Datos de desarrollo consultados: 2026-12-01 (UTC−05:00) — UIT 5500, IGV 18 %,
+tarifa Edificaciones 0.0005, derecho mínimo PO 110.00 (neto) / 129.80 (con
+IGV); reparto verificado contra los registros `8732d9c0`, `4e7ec9d0`,
+`3b80a08e` y `ca08ff0f`.*
 
 ### 1.4.2 Por categoría de visitas (Inspección de Obra)
 
@@ -201,25 +220,59 @@ el 2026-10-30:
 
 Comprobación: `2 × (0.0420 × 5500) = 462.00` y `462.00 × 1.18 = 545.16`.
 
-*Datos de desarrollo consultados: 2026-11-08 18:06 (UTC−05:00)*
+*Datos de desarrollo consultados: 2026-12-01 (UTC−05:00) — UIT 5500, IGV 18 %,
+tarifa Edificaciones 0.0005, derecho mínimo PO 110.00 (neto) / 129.80 (con
+IGV); reparto verificado contra los registros `8732d9c0`, `4e7ec9d0`,
+`3b80a08e` y `ca08ff0f`.*
 
 ### 1.4.3 Por porcentaje de obra (Edificación, Taludes, Impacto Vial)
 
 Este es el motor más rico, porque reparte el monto entre **especialidades**.
 El flujo resuelve, en este orden:
 
-1. La **estrategia de cotización** elegida:
-   - `NORMAL_SELECCIONADAS` — cobra solo las especialidades seleccionadas.
-   - `TARIFA_HABILITADAS_PARTICIPANTES` — cobra el universo de specialties
-     habilitadas.
-   - `TOTAL_EXPLICITO` — el total con IGV manda; el valor declarado queda como
-     referencia.
+1. La **estrategia de cotización** elegida (son **cuatro**):
+   - `NORMAL_SELECCIONADAS` ("Normal - seleccionadas") — cobra solo las
+     especialidades seleccionadas: el padre aplica `Σ f` y el importe se
+     reparte **en proporción a la tasa de cada seleccionada**.
+   - `TARIFA_HABILITADAS_PARTICIPANTES` ("1 o 2 especialidades") — cobra el
+     **universo de H habilitadas**: el padre aplica `H × f` y el importe se
+     reparte en **H partes iguales** (`subtotal / H`); la diferencia entre el
+     padre y lo repartido se registra como **acumulación**.
+   - `TOTAL_EXPLICITO` ("Plantas Típicas") — el total con IGV manda; el valor
+     declarado queda como referencia. El importe se reparte en `H` partes
+     iguales; los porcentajes quedan en NULL y los derechos **rechazan** un
+     subtotal fuera de rango (no lo elevan).
+   - `TOTAL_EXPLICITO_SELECCIONADAS` ("Raros") — el total (y opcionalmente el
+     subtotal) es autoritativo y se reparte **exclusivamente entre las
+     seleccionadas**, en proporción a su tasa. **H no existe** (queda NULL) y
+     **no hay acumulación**. Es el modo de regularización de importes
+     históricos: a 2026-12-01 no hay ningún registro vivo con esta estrategia.
 2. El **valor declarado** de la obra.
 3. La **tarifa vigente** del tipo (porcentaje unitario `f`).
-4. El **universo de specialties habilitadas** (H) vigente a la fecha efectiva,
-   tomado de `LiquidacionEspecialidadDisponibles`.
-5. El **derecho** vigente, cuyo mínimo se calcula como
-   `UIT × porcentaje_minimo_uit × (1 + IGV)`.
+4. El **universo de especialidades habilitadas** (H) vigente a la fecha
+   efectiva, tomado de `LiquidacionEspecialidadDisponibles`.
+5. El **derecho** vigente. Aquí hay que distinguir **dos** cifras:
+   - el **piso que acota el subtotal** = `UIT × porcentaje_minimo_uit`
+     (= 110.00 con los valores vigentes), **sin IGV**: es el que se compara con
+     el subtotal y puede **elevarlo**;
+   - el **derecho mínimo congelado** = `UIT × porcentaje_minimo_uit × (1 + IGV)`
+     (= 129.80), **con IGV**: es el valor que se **guarda y se muestra** en la
+     liquidación y que describe el derecho, no lo cobrado.
+
+**Cómo se reparte el importe según la estrategia** (los porcentajes del padre y
+de los detalles son **unitarios**: `f` = 0.0005 = 0.05 % de **una** especialidad):
+
+| Estrategia | Universo de cobro | Base del reparto | Desempate del céntimo | Acumulación |
+|---|---|---|---|---|
+| `NORMAL_SELECCIONADAS` | las seleccionadas | proporcional a `f` de cada una | el **último detalle en orden de petición** (`ajuste_redondeo` ±0.01) | no |
+| `TARIFA_HABILITADAS_PARTICIPANTES` | las H habilitadas | `subtotal / H`, en orden por `especialidad_id` | ninguno: el céntimo va dentro de la cuota | **sí**: `subtotal − Σ cuotas`, con `% = (H − n) × f` |
+| `TOTAL_EXPLICITO` | las H habilitadas | `subtotal / H`, en orden por `especialidad_id` | ninguno | **sí**, sin porcentaje |
+| `TOTAL_EXPLICITO_SELECCIONADAS` | las seleccionadas | proporcional a `f` de cada una | el **último detalle en orden de petición** | no |
+
+El reparto se produce en todos los caminos del motor —alta, nueva revisión,
+relacionada, registro histórico, cotización en vivo y edición—, **salvo en el
+modo manual**: ahí el importe se reparte en partes iguales sobre el subtotal
+cargado a mano, sin tarifa, sin porcentaje y sin ajuste de redondeo (§1.5).
 
 El reparto produce una fila por especialidad en
 `LiquidacionPorcentajeObraDetalle` con `porcentaje_aplicado`, `subtotal`,
@@ -233,28 +286,44 @@ Edificación registrada el 2026-10-30:
 | Dato | Valor |
 |---|---|
 | `valor_declarado` | 335 995.68 |
-| `porcentaje_tarifa` | 0.0005 |
+| `porcentaje_tarifa` (unitario, **de una especialidad**) | 0.0005 (0.05 %) |
+| `porcentaje_liquidacion` (**del padre** = 3 × 0.0005) | **0.0015 (0.15 %)** |
 | `cantidad_especialidades_habilitadas` (H) | 3 |
 | `estrategia_cotizacion` | `NORMAL_SELECCIONADAS` |
-| `derecho_minimo` | 129.80 |
+| `derecho_minimo` (informativo, **con IGV**) | 129.80 |
 | `porcentaje_minimo_uit` | 0.0200 |
 | `sub_total` | 503.99 |
 | `total` | 594.71 |
 
-Detalle por especialidad:
+Detalle por especialidad, en el orden en que llegaron las especialidades:
 
 | Especialidad | `porcentaje_aplicado` | `subtotal` | `importe_parcial` | `ajuste_redondeo` |
 |---|---|---|---|---|
+| Ingeniería Sanitaria | 0.0005 | 168.00 | 168.00 | 0.00 |
 | Ingeniería Civil | 0.0005 | 168.00 | 168.00 | 0.00 |
 | Ingeniería Eléctrica y Mecánica Eléctrica | 0.0005 | 167.99 | 168.00 | −0.01 |
-| Ingeniería Sanitaria | 0.0005 | 168.00 | 168.00 | 0.00 |
-| **Suma** | | **503.99** | **504.00** | **0.00** |
+| **Suma** | | **503.99** | **504.00** | **−0.01** |
+
+El `ajuste_redondeo` de **−0.01** lo absorbe **el último detalle en el orden en
+que llegaron las especialidades** (en este registro, Ingeniería Eléctrica y
+Mecánica Eléctrica), no el último por orden alfabético: el motor reparte en el
+orden del arreglo `tarifas[]` de la petición
+(`liquidacion_porcentaje_obra_core_service.py:997-1018`).
 
 Comprobaciones: `335 995.68 × 0.0005 = 167.9978` por especialidad, tres
-especialidades → `503.99`; y `503.99 × 1.18 = 594.71`. El derecho mínimo
-`129.80` sale de `5500 × 0.0200 × 1.18`.
+especialidades → `0.0005 × 3 = 0.0015` de porcentaje del padre →
+`335 995.68 × 0.0015 = 503.99352` → `503.99`; y `503.99 × 1.18 = 594.71`.
 
-*Datos de desarrollo consultados: 2026-11-08 18:06 (UTC−05:00)*
+El **piso que se aplicó** es `5500 × 0.0200 = 110.00` (sin IGV); en este
+ejemplo no se aplicó porque `503.99 > 110.00`. El `129.80` que muestra la
+liquidación es el derecho mínimo **con IGV**
+(`liquidacion_porcentaje_obra_core_service.py:1150-1161`), no el mínimo
+aplicado al subtotal (`:548`).
+
+*Datos de desarrollo consultados: 2026-12-01 (UTC−05:00) — UIT 5500, IGV 18 %,
+tarifa Edificaciones 0.0005, derecho mínimo PO 110.00 (neto) / 129.80 (con
+IGV); reparto verificado contra los registros `8732d9c0`, `4e7ec9d0`,
+`3b80a08e` y `ca08ff0f`.*
 
 ## 1.5 Paso 3 — Creación: qué se persiste
 
@@ -332,7 +401,10 @@ y `BOLETA` con `monto` y `fecha_emision`:
 | `BOLETA` | B11 | 00000061 | 2020-02-19 | 487.10 |
 | `BOLETA` | B02 | 00081352 | — | 108.87 |
 
-*Datos de desarrollo consultados: 2026-11-08 18:06 (UTC−05:00)*
+*Datos de desarrollo consultados: 2026-12-01 (UTC−05:00) — UIT 5500, IGV 18 %,
+tarifa Edificaciones 0.0005, derecho mínimo PO 110.00 (neto) / 129.80 (con
+IGV); reparto verificado contra los registros `8732d9c0`, `4e7ec9d0`,
+`3b80a08e` y `ca08ff0f`.*
 
 ## 1.8 Paso 6 — Inspección: asignar inspectores
 

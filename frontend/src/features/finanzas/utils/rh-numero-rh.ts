@@ -49,11 +49,15 @@ export function ordinalNumeroRh(
  *     original de los empatados. Si se entrega `getDesempate`, ese valor
  *     numérico decide el desempate y, si tampoco empata, se recurre al orden
  *     original.
+ *
+ * Con `opciones.invertido` se devuelve el orden espejado (volteado), que es
+ * lo que permite al usuario imprimir el recibo en sentido inverso.
  */
 export function ordenarPorNumeroRh<T>(
   items: readonly T[],
   getNumeroRh: (item: T) => string | null | undefined,
   getDesempate?: (item: T) => number | null | undefined,
+  opciones?: { invertido?: boolean },
 ): T[] {
   const entradas = items.map((item, index) => ({
     item,
@@ -61,7 +65,10 @@ export function ordenarPorNumeroRh<T>(
     ordinal: ordinalNumeroRh(getNumeroRh(item)),
   }));
 
-  const desempate = (a: (typeof entradas)[number], b: (typeof entradas)[number]) => {
+  const desempate = (
+    a: (typeof entradas)[number],
+    b: (typeof entradas)[number],
+  ) => {
     if (getDesempate) {
       const valorA = getDesempate(a.item);
       const valorB = getDesempate(b.item);
@@ -74,7 +81,7 @@ export function ordenarPorNumeroRh<T>(
     return a.index - b.index;
   };
 
-  return entradas
+  const ordenados = entradas
     .sort((a, b) => {
       if (a.ordinal === null && b.ordinal === null) return desempate(a, b);
       if (a.ordinal === null) return 1;
@@ -83,6 +90,8 @@ export function ordenarPorNumeroRh<T>(
       return desempate(a, b);
     })
     .map((entrada) => entrada.item);
+
+  return opciones?.invertido ? [...ordenados].reverse() : ordenados;
 }
 
 /**

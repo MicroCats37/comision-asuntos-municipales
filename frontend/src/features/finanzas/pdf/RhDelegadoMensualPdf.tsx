@@ -16,6 +16,7 @@
  * A4 apaisada: en vertical las 14 columnas se cortarían.
  */
 import type { ReciboHonorarioDelegadoMensual } from "@/features/finanzas/schemas/recibo-honorario.schema";
+import { ordenarPorNumeroRh } from "@/features/finanzas/utils/rh-numero-rh";
 import {
   formatCreatedAt,
   RhPdfLabelLine,
@@ -78,12 +79,25 @@ function formatNumeroComprobante(
 
 export function RhDelegadoMensualPdf({
   item,
+  invertido = false,
 }: {
   item: ReciboHonorarioDelegadoMensual;
+  /** Imprime el detalle en orden inverso (volteado) al N° RH. */
+  invertido?: boolean;
 }) {
   const del = item.delegado;
   const totales = item.totales;
-  const detalles = item.detalles || [];
+  /**
+   * El detalle se imprime ordenado por N° RH con el MISMO ordenador canónico
+   * que usa la card y el Excel, para que la impression nunca diverja de la
+   * pantalla. `invertido` permite el orden espejado a pedido del usuario.
+   */
+  const detalles = ordenarPorNumeroRh(
+    item.detalles || [],
+    (detalle) => detalle.numero_rh,
+    (detalle) => detalle.liquidacion_especifica_numero,
+    { invertido },
+  );
   const ctx = item.delegado_operacion_context;
   const numeroLiquidacion =
     item.mes != null ? String(item.mes).padStart(2, "0") : "";

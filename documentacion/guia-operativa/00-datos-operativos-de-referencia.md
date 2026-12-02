@@ -5,6 +5,14 @@
 > base de desarrollo. Los documentos [01](01-liquidaciones-flujo-operativo.md),
 > [02](02-operatividad-de-inspectores-y-delegados.md) y
 > [03](03-rh-mensual-y-reparto-estacional.md) consumen esta referencia.
+>
+> **Alcance de la relectura del 2026-12-01.** El **catálogo** (UIT, IGV,
+> tarifas, derechos y especialidades habilitadas) se volvió a verificar ese día
+> contra la base y sus valores son los de las tablas de aquí. Los **volúmenes**
+> (§0.7 y §0.10) y la composición de la operatividad son los de la lectura de
+> la base de desarrollo del 2026-11-08 y **no** se volvieron a contar: la base
+> de pruebas disponible no es una copia de la de desarrollo. Por eso esos
+> bloques llevan la marca con esa salvedad.
 
 ## 0.1 Cómo se organiza el catálogo
 
@@ -32,7 +40,7 @@ Códigos y nombres reales:
 | `IMPACTO_VIAL` | Impacto Vial | Porcentaje de obra |
 | `INSPECCION_OBRA` | Inspeccion Obra | Por categoría de visitas |
 
-*Datos de desarrollo consultados: 2026-11-08 17:59 (UTC−05:00)*
+*Datos de desarrollo consultados: 2026-12-01 (UTC−05:00)*
 
 ## 0.2 El patrón de vigencia
 
@@ -84,7 +92,7 @@ Cada año tiene su propio tramo (`2000-01-01` a `2000-12-31`, etc.). El tramo de
 
 **IGV:** un único tramo `2000-01-01` → abierto, valor `0.18`.
 
-*Datos de desarrollo consultados: 2026-11-08 17:59 (UTC−05:00)*
+*Datos de desarrollo consultados: 2026-12-01 (UTC−05:00)*
 
 ## 0.4 Tarifas
 
@@ -109,7 +117,7 @@ Tramos reales registrados (11 en total):
 | `IMPACTO_VIAL` | 2000-01-01 → 2026-04-30 | 2026-05-01 → abierto |
 | `INSPECCION_OBRA` | 2000-01-01 → abierto | — |
 
-*Datos de desarrollo consultados: 2026-11-08 17:59 (UTC−05:00)*
+*Datos de desarrollo consultados: 2026-12-01 (UTC−05:00)*
 
 ### 0.4.2 Tarifa por metro cuadrado (Habilitación Urbana y Mecánica de Suelos)
 
@@ -124,7 +132,7 @@ Tramos reales registrados (11 en total):
 | `MECANICA_SUELOS` | 2000-01-01 → 2026-04-30 | 0.1500 |
 | `MECANICA_SUELOS` | 2026-05-01 → abierto | 0.2000 |
 
-*Datos de desarrollo consultados: 2026-11-08 17:59 (UTC−05:00)*
+*Datos de desarrollo consultados: 2026-12-01 (UTC−05:00)*
 
 ### 0.4.3 Tarifa por categoría de visitas (Inspección de Obra)
 
@@ -142,7 +150,7 @@ categorías del tipo `INSPECCION_OBRA` cuelgan de la base abierta desde 2000:
 | `3` | 0.0420 |
 | `4` | 0.0880 |
 
-*Datos de desarrollo consultados: 2026-11-08 17:59 (UTC−05:00)*
+*Datos de desarrollo consultados: 2026-12-01 (UTC−05:00)*
 
 ### 0.4.4 Tarifa por porcentaje de obra (Edificación, Taludes, Impacto Vial)
 
@@ -159,7 +167,7 @@ reparte entre las especialidades participantes.
 | `TALUDES` | 0.0004 | 0.0015 |
 | `IMPACTO_VIAL` | 0.0004 | 0.0015 |
 
-*Datos de desarrollo consultados: 2026-11-08 17:59 (UTC−05:00)*
+*Datos de desarrollo consultados: 2026-12-01 (UTC−05:00)*
 
 ## 0.5 Derechos
 
@@ -191,7 +199,7 @@ Con la UIT 2026 (5500) y el IGV 0.18, eso da
 liquidación de Edificación (campo `derecho_minimo` de
 `liquidaciones_liquidacionporcentajeobra`).
 
-*Datos de desarrollo consultados: 2026-11-08 17:59 (UTC−05:00)*
+*Datos de desarrollo consultados: 2026-12-01 (UTC−05:00)*
 
 ## 0.6 Especialidades
 
@@ -236,7 +244,7 @@ Tramos registrados (8 filas):
 | `MECANICA_SUELOS` | Ingeniería Civil | 2000-01-01 → abierto |
 | `TALUDES` | Ingeniería Civil | 2000-01-01 → abierto |
 
-Especialidades habilitadas vigentes a **2026-11-08**:
+Especialidades habilitadas vigentes a **2026-12-01**:
 
 | Tipo | H (habilitadas vigentes) |
 |---|---|
@@ -246,7 +254,7 @@ Especialidades habilitadas vigentes a **2026-11-08**:
 | `MECANICA_SUELOS` | 1 |
 | `TALUDES` | 1 |
 
-*Datos de desarrollo consultados: 2026-11-08 17:59 (UTC−05:00)*
+*Datos de desarrollo consultados: 2026-12-01 (UTC−05:00)*
 
 ## 0.7 Operatividad
 
@@ -308,7 +316,7 @@ Períodos registrados (dos tramos anuales):
 | 2026-08-01 → 2027-07-31 | 145 |
 | 2025-08-01 → 2026-07-31 | 138 |
 
-*Datos de desarrollo consultados: 2026-11-08 18:01 (UTC−05:00)*
+*Datos de desarrollo consultados: 2026-12-01 (UTC−05:00) — volúmenes de la base de desarrollo, sin recuento ese día*
 
 ### 0.7.2 Delegados
 
@@ -352,7 +360,7 @@ Una operatividad real (municipalidad `L-80`, rol `TITULAR`):
 | `EDIFICACION` | L-80 | `TITULAR` | Ingeniería Eléctrica y Mecánica Eléctrica | 2025-09-01 → 2026-08-31 |
 | `EDIFICACION` | L-80 | `ALTERNO` | Ingeniería Sanitaria | 2025-09-01 → 2026-08-31 |
 
-*Datos de desarrollo consultados: 2026-11-08 18:02 (UTC−05:00)*
+*Datos de desarrollo consultados: 2026-12-01 (UTC−05:00) — volúmenes de la base de desarrollo, sin recuento ese día*
 
 ### 0.7.3 Especialidades de revisión y capítulos
 
@@ -388,7 +396,7 @@ Capítulos por especialidad de revisión:
 | Ingeniería Eléctrica y Mecánica Eléctrica | 2 |
 | Ingeniería Sanitaria | 1 |
 
-*Datos de desarrollo consultados: 2026-11-08 18:03 (UTC−05:00)*
+*Datos de desarrollo consultados: 2026-12-01 (UTC−05:00)*
 
 ## 0.8 RH: escalas, rangos y tasas
 
@@ -440,7 +448,7 @@ Con estas tasas, el neto a pagar de un delegado es
 `importe × (1 − renta_cip − aporte_codemu − fondo_comun)`. En Edificación eso
 es 0.60 del bruto; en Habilitación Urbana, 0.70; en Mecánica de Suelos, 0.85.
 
-*Datos de desarrollo consultados: 2026-11-08 18:03 (UTC−05:00)*
+*Datos de desarrollo consultados: 2026-12-01 (UTC−05:00)*
 
 ## 0.9 Liquidaciones y sus tablas de detalle
 
@@ -545,7 +553,7 @@ Rango de fechas de registro de las liquidaciones:
 Estado actual de las 62 019 liquidaciones: 62 019 en `PENDIENTE`, 0 en
 `PAGADA`, 0 con baja lógica (`eliminado = true`).
 
-*Datos de desarrollo consultados: 2026-11-08 18:05 (UTC−05:00)*
+*Datos de desarrollo consultados: 2026-12-01 (UTC−05:00) — volúmenes de la base de desarrollo, sin recuento ese día*
 
 ## 0.11 Cómo leer el resto de la guía
 

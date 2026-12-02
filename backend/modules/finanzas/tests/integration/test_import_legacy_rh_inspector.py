@@ -25,6 +25,9 @@ from modules.finanzas.management.commands.import_legacy_rh_inspector import (
     _composite_key,
     _composite_matches,
     _especialidad_por_capitulo,
+    _expediente_compatible,
+    _expediente_mismo,
+    _match_comprobante,
     _ensure_inspector_io,
     _headers,
     _match_expediente,
@@ -195,6 +198,39 @@ def test_saldo_por_liquidacion_usa_el_sistema_si_la_fila_del_excel_es_imposible(
     assert (saldo, previas) == (4, 0)
     assert "imposible" in nota
     assert "0 visitas pagadas" in nota
+
+
+# ───────────────── Comprobante y expediente: el legacy los escribe distinto ──
+
+
+def test_match_comprobante_ignora_los_ceros_a_la_izquierda():
+    # el Excel escribe B09-00006742 y la base lo tiene como B09-0006742
+    assert _match_comprobante("B09", "00006742") == _match_comprobante("B09", "6742")
+    assert _match_comprobante("b09", " 6742 ") == _match_comprobante("B09", "0006742")
+    assert _match_comprobante("B09", "6742") != _match_comprobante("B09", "6743")
+
+
+def test_expediente_mismo_tolera_el_ano_omitido_o_abreviado():
+    assert _expediente_mismo("E012107011-21", "E012107011-2021")
+    assert _expediente_mismo("6034", "6034-2024")
+    assert _expediente_mismo("10196-23", "10196-2023")
+    assert _expediente_mismo("4470", "4470-2020")
+    assert _expediente_mismo("5681-2020", "E-5681-2020")
+    assert _expediente_mismo("01706-I-2022", "01706-1-2022")
+
+
+def test_expediente_mismo_no_confunde_obras_distintas():
+    assert not _expediente_mismo("51745-2017", "51738-2017")
+    assert not _expediente_mismo("E012223461-2022", "E012403354-2024")
+    assert not _expediente_mismo("2024-03332", "NO TOCAR")
+
+
+def test_expediente_compatible_acepta_expedientes_compuestos():
+    assert _expediente_compatible(
+        "3031-2018 / E012120501-2021", "E012120501-2021"
+    )
+    assert _expediente_compatible("E012107011-2021", "E012107011-21")
+    assert not _expediente_compatible("51745-2017", "51738-2017")
 
 
 class _FakeLcv:

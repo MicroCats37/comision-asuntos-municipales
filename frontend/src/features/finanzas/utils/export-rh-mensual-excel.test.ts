@@ -7,6 +7,7 @@ import type {
 const writeFile = vi.fn();
 const jsonToSheet = vi.fn((rows: unknown) => rows);
 const bookAppendSheet = vi.fn();
+const sheetAddAoa = vi.fn();
 
 vi.mock("xlsx", () => ({
   utils: {
@@ -14,6 +15,8 @@ vi.mock("xlsx", () => ({
     json_to_sheet: (rows: unknown) => jsonToSheet(rows),
     book_append_sheet: (workbook: unknown, worksheet: unknown, name: string) =>
       bookAppendSheet(workbook, worksheet, name),
+    sheet_add_aoa: (worksheet: unknown, rows: unknown, options: unknown) =>
+      sheetAddAoa(worksheet, rows, options),
   },
   writeFile: (workbook: unknown, fileName: string) =>
     writeFile(workbook, fileName),
@@ -217,6 +220,7 @@ describe("export-rh-mensual-excel", () => {
     writeFile.mockClear();
     jsonToSheet.mockClear();
     bookAppendSheet.mockClear();
+    sheetAddAoa.mockClear();
   });
 
   it("aplana una fila por liquidación de Delegado (no por recibo)", () => {
@@ -290,6 +294,8 @@ describe("export-rh-mensual-excel", () => {
     expect(filas[0].CIP).toBe("118318");
     expect(filas[0].Delegado).toBe("Delegado Uno");
     expect(filas[0].Municipalidad).toBe("MUNICIPALIDAD A");
+    expect(filas[0]["Tipo de liquidación"]).toBe("EDIFICACION");
+    expect(filas[0].Especialidad).toBe("ESTRUCTURAL");
     expect(filas[0]["N° RH"]).toBeUndefined();
     expect(filas[0]["N° Liquidaciones"]).toBe(2);
     expect(filas[0]["Importe bruto"]).toBe(1500);
@@ -319,6 +325,15 @@ describe("export-rh-mensual-excel", () => {
       expect.anything(),
       expect.anything(),
       "Totales Delegado Municipalidad",
+    );
+    expect(sheetAddAoa).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.arrayContaining([
+        ["Especialidad", "Total Fondo común"],
+        ["ESTRUCTURAL", 150],
+        ["TOTAL GENERAL", 230],
+      ]),
+      { origin: -1 },
     );
     expect(writeFile).toHaveBeenCalledWith(
       expect.anything(),

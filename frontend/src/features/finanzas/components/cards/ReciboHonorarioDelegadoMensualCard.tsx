@@ -10,6 +10,7 @@
  * RH), el bloque de operatividad y las variables de cálculo— se mantiene aquí.
  */
 import {
+  ArrowDownUp,
   Banknote,
   FileDown,
   FilePenLine,
@@ -17,6 +18,7 @@ import {
   Trash2,
   User,
 } from "lucide-react";
+import { useState } from "react";
 import {
   type RhCardAction,
   RhMensualCardShell,
@@ -46,6 +48,11 @@ export function ReciboHonorarioDelegadoMensualCard({
   const totales = item.totales;
   const detalles = item.detalles || [];
   /**
+   * Permite voltear el orden del detalle (ascendente ⇄ descendente) tanto en
+   * la tabla como en la impresión, a pedido del usuario.
+   */
+  const [ordenInvertido, setOrdenInvertido] = useState(false);
+  /**
    * Orden canónico de la tabla: por `numero_rh` ascendente (ordinales
    * numéricos primero, etiquetas al final) con desempate estable por número
    * de liquidación. Es el MISMO ordenador que usa el Excel, para que la card y
@@ -55,6 +62,7 @@ export function ReciboHonorarioDelegadoMensualCard({
     detalles,
     (detalle) => detalle.numero_rh,
     (detalle) => detalle.liquidacion_especifica_numero,
+    { invertido: ordenInvertido },
   );
   const liquidacionesCount = detalles.length;
   const vc = item.variables_calculo;
@@ -70,7 +78,7 @@ export function ReciboHonorarioDelegadoMensualCard({
       : null;
 
   const handlePrint = () => {
-    printRhDelegadoMensual(item);
+    printRhDelegadoMensual(item, { invertido: ordenInvertido });
   };
 
   const handleDelete = () => {
@@ -92,6 +100,16 @@ export function ReciboHonorarioDelegadoMensualCard({
       label: "Imprimir",
       ariaLabel: "Imprimir recibo",
       onAction: handlePrint,
+    },
+    {
+      key: "orden",
+      icon: <ArrowDownUp className="h-3 w-3" />,
+      label: ordenInvertido ? "Orden ascendente" : "Orden descendente",
+      ariaLabel: ordenInvertido
+        ? "Ordenar detalle de forma ascendente"
+        : "Voltear orden del detalle",
+      onAction: () => setOrdenInvertido((previo) => !previo),
+      variant: ordenInvertido ? "primary" : "default",
     },
   ];
 

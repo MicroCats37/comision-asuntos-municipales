@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ordinalNumeroRh, ordenarPorNumeroRh } from "./rh-numero-rh";
+import { ordenarPorNumeroRh, ordinalNumeroRh } from "./rh-numero-rh";
 
 describe("ordinalNumeroRh", () => {
   it("interpreta solo los enteros como ordinales", () => {
@@ -76,5 +76,15 @@ describe("ordenarPorNumeroRh", () => {
     ordenarPorNumeroRh(items, (item) => item.n);
 
     expect(items).toEqual([{ n: "3" }, { n: "1" }]);
+  });
+
+  it("devuelve el orden espejado cuando se pide invertido", () => {
+    const items = [{ n: "1" }, { n: "2" }, { n: "3" }];
+
+    expect(
+      ordenarPorNumeroRh(items, (item) => item.n, undefined, {
+        invertido: true,
+      }),
+    ).toEqual([{ n: "3" }, { n: "2" }, { n: "1" }]);
   });
 });

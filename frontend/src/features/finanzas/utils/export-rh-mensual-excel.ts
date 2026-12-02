@@ -40,6 +40,30 @@ function descargarLibro(
   XLSX.writeFile(workbook, fileName);
 }
 
+function descargarLibroConResumenEspecialidad(
+  rows: ExcelRow[],
+  resumenEspecialidad: ExcelRow[],
+  sheetName: string,
+  fileName: string,
+): void {
+  const workbook = XLSX.utils.book_new();
+  const worksheet = XLSX.utils.json_to_sheet(rows);
+  XLSX.utils.sheet_add_aoa(
+    worksheet,
+    [
+      [],
+      ["Especialidad", "Total Fondo común"],
+      ...resumenEspecialidad.map((fila) => [
+        fila.Especialidad,
+        fila["Total Fondo común"],
+      ]),
+    ],
+    { origin: -1 },
+  );
+  XLSX.utils.book_append_sheet(workbook, worksheet, sheetName);
+  XLSX.writeFile(workbook, fileName);
+}
+
 const suma = (filas: ExcelRow[], clave: string) =>
   filas.reduce((acc, fila) => acc + (Number(fila[clave]) || 0), 0);
 
@@ -119,6 +143,8 @@ interface GrupoTotales {
   cip: string;
   delegado: string;
   municipalidad: string;
+  tipoLiquidacion: string;
+  especialidad: string;
   liquidaciones: number;
   totalLiquidacion: number;
   subTotalLiquidacion: number;
@@ -130,8 +156,8 @@ interface GrupoTotales {
 }
 
 /**
- * Totales por INGENIERO-MUNICIPALIDAD: una fila por (CIP, Municipalidad) y una
- * fila final de TOTAL GENERAL.
+ * Totales por INGENIERO-MUNICIPALIDAD-TIPO-ESPECIALIDAD: una fila por cada
+ * combinación y una fila final de TOTAL GENERAL.
  *
  * La municipalidad es la de la operatividad del RH (`delegado_operacion_context`).
  * Los RH legacy sin operatividad se agrupan con municipalidad vacía (celda
@@ -150,7 +176,11 @@ export function buildRhMensualDelegadosTotalesRows(
     const cip = rh.delegado?.cip ?? "";
     const municipalidad =
       rh.delegado_operacion_context?.municipalidad_nombre ?? "";
-    const clave = `${cip}|${municipalidad}`;
+    const tipoLiquidacion =
+      rh.delegado_operacion_context?.tipo_liquidacion_nombre ?? "";
+    const especialidad =
+      rh.delegado_operacion_context?.especialidad_nombre ?? "";
+    const clave = `${cip}|${municipalidad}|${tipoLiquidacion}|${especialidad}`;
 
     let grupo = grupos.get(clave);
     if (!grupo) {
@@ -158,6 +188,8 @@ export function buildRhMensualDelegadosTotalesRows(
         cip,
         delegado: rh.delegado?.nombre_completo ?? "",
         municipalidad,
+        tipoLiquidacion,
+        especialidad,
         liquidaciones: 0,
         totalLiquidacion: 0,
         subTotalLiquidacion: 0,
@@ -185,13 +217,21 @@ export function buildRhMensualDelegadosTotalesRows(
   const ordenados = [...grupos.values()].sort((a, b) => {
     if (a.cip !== b.cip) return a.cip.localeCompare(b.cip);
     if (a.delegado !== b.delegado) return a.delegado.localeCompare(b.delegado);
-    return a.municipalidad.localeCompare(b.municipalidad);
+    if (a.municipalidad !== b.municipalidad) {
+      return a.municipalidad.localeCompare(b.municipalidad);
+    }
+    if (a.tipoLiquidacion !== b.tipoLiquidacion) {
+      return a.tipoLiquidacion.localeCompare(b.tipoLiquidacion);
+    }
+    return a.especialidad.localeCompare(b.especialidad);
   });
 
   const salida: ExcelRow[] = ordenados.map((grupo) => ({
     CIP: grupo.cip,
     Delegado: grupo.delegado,
     Municipalidad: grupo.municipalidad,
+    "Tipo de liquidación": grupo.tipoLiquidacion,
+    Especialidad: grupo.especialidad,
     "N° Liquidaciones": grupo.liquidaciones,
     "Total liquidacion": grupo.totalLiquidacion,
     "Sub total liquidacion": grupo.subTotalLiquidacion,
@@ -206,6 +246,8 @@ export function buildRhMensualDelegadosTotalesRows(
     CIP: "",
     Delegado: "TOTAL GENERAL",
     Municipalidad: "",
+    "Tipo de liquidación": "",
+    Especialidad: "",
     "N° Liquidaciones": ordenados.reduce(
       (acc, grupo) => acc + grupo.liquidaciones,
       0,
@@ -216,6 +258,33 @@ export function buildRhMensualDelegadosTotalesRows(
   }
 
   return [...salida, general];
+}
+
+function buildFondoComunPorEspecialidad(rows: ExcelRow[]): ExcelRow[] {
+  const fondosPorEspecialidad = new Map<string, number>();
+
+  for (const fila of rows) {
+    if (fila.Delegado === "TOTAL GENERAL") continue;
+    const especialidad = String(fila.Especialidad ?? "");
+    fondosPorEspecialidad.set(
+      especialidad,
+      (fondosPorEspecialidad.get(especialidad) ?? 0) +
+        (Number(fila["Fondo común"]) || 0),
+    );
+  }
+
+  const resumen = [...fondosPorEspecialidad.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([especialidad, fondoComun]) => ({
+      Especialidad: especialidad,
+      "Total Fondo común": fondoComun,
+    }));
+
+  resumen.push({
+    Especialidad: "TOTAL GENERAL",
+    "Total Fondo común": suma(resumen, "Total Fondo común"),
+  });
+  return resumen;
 }
 
 /**
@@ -306,17 +375,20 @@ export function exportRhMensualDelegadosExcel(
 /**
  * Exporta los TOTALES por ingeniero-municipalidad de los RH de Delegado.
  *
- * Es una SEGUNDA descarga: un archivo aparte con una fila por (CIP,
- * Municipalidad) y una fila final de TOTAL GENERAL.
+ * Es una SEGUNDA descarga: un archivo aparte con una fila por combinación de
+ * ingeniero, municipalidad, tipo y especialidad; al final agrega el resumen de
+ * Fondo común por especialidad.
  */
 export function exportRhMensualDelegadosTotalesExcel(
   rows: ReciboHonorarioDelegadoMensual[],
   periodo: RhMensualExcelPeriodo,
 ): void {
   const totales = buildRhMensualDelegadosTotalesRows(rows);
+  const resumenEspecialidad = buildFondoComunPorEspecialidad(totales);
 
-  descargarLibro(
+  descargarLibroConResumenEspecialidad(
     totales,
+    resumenEspecialidad,
     "Totales Delegado Municipalidad",
     `rh-mensual-delegados-totales-${periodoLabel(periodo.periodo, periodo.mes)}.xlsx`,
   );

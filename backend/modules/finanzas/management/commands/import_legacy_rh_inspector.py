@@ -97,6 +97,168 @@ def _match_expediente(value) -> str:
     return "-".join(partes)
 
 
+def _match_comprobante(serie: str, numero: str) -> tuple[str, str]:
+    """Clave comparable de un comprobante (serie, numero sin ceros a la izquierda).
+
+    El legacy escribio el numero de comprobante con ceros de mas en unas
+    planillas y sin ellos en otras (``B09-00006742`` vs ``B09-0006742``): es
+    el mismo comprobante. El numero es la clave mas fuerte del cruce (es el
+    numero de factura de la obra), asi que se compara normalizado.
+    """
+    return (
+        (serie or "").strip().upper(),
+        ((numero or "").strip().upper().lstrip("0")) or "0",
+    )
+
+
+def _misma_obra_por_numero(
+    numero: str,
+    anio: str,
+    obra_index: dict,
+    excluir: set,
+) -> list:
+    """Liquidaciones de la MISMA obra (numero de obra) con anio compatible.
+
+    El legacy partio una misma obra en varias liquidaciones: una con las 23
+    visitas ya pagadas y otras con 1 visita cada una, todas con el mismo
+    numero de obra. Si la liquidacion que le toca a una fila ya no tiene
+    saldo, la visita se puede facturar en otra de esa misma obra.
+    """
+    candidatas = []
+    for anio_candidato, lcvqs in obra_index.get(numero, {}).items():
+        if anio and anio_candidato:
+            if len(anio) == 2 and len(anio_candidato) == 4:
+                if not anio_candidato.endswith(anio):
+                    continue
+            elif len(anio_candidato) == 2 and len(anio) == 4:
+                if not anio.endswith(anio_candidato):
+                    continue
+            elif anio != anio_candidato:
+                continue
+        for lcv in lcvqs:
+            if lcv.id not in excluir:
+                candidatas.append(lcv)
+    return candidatas
+
+
+def _dividir_expediente(texto: str) -> tuple[str, str]:
+    """Separa el numero de obra del anio: ("012107011", "2021").
+
+    El legacy escribio el anio completo (2021) o abreviado (21), y a veces lo
+    omisio. La obra se identifica con el numero + el anio: dos expedientes
+    ``132338-2021`` y ``132338-2024`` son obras distintas. Cada segmento lleva
+    sus ceros a la izquierda normalizados (``024393`` = ``24393``).
+    """
+    partes = [p for p in re.split(r"[^A-Z0-9]+", (texto or "").upper()) if p]
+    if not partes:
+        return "", ""
+    anio = ""
+    if len(partes) > 1 and partes[-1].isdigit() and len(partes[-1]) in (2, 4):
+        anio = partes[-1]
+        partes = partes[:-1]
+    numero = "".join(p.lstrip("0") or "0" for p in partes)
+    if numero.startswith("E") and len(numero) > 1 and numero[1].isdigit():
+        numero = numero[1:]
+    return numero, anio
+
+
+def _expediente_mismo(a: str, b: str) -> bool:
+    """True cuando dos textos de expediente apuntan a la misma obra.
+
+    Tolera el anio abreviado (``21`` vs ``2021``), el anio omitido, la letra
+    ``E`` de prefijo o sin ella, y la ``I`` escrita donde va un ``1``.
+    """
+    na, ya = _dividir_expediente(a)
+    nb, yb = _dividir_expediente(b)
+    if not na or not nb:
+        return False
+    if na != nb:
+        if na.replace("I", "1") != nb.replace("I", "1"):
+            return False
+    if ya and yb:
+        if len(ya) == 2 and len(yb) == 4:
+            return yb.endswith(ya)
+        if len(yb) == 2 and len(ya) == 4:
+            return ya.endswith(yb)
+        return ya == yb
+    return True
+
+
+def _expediente_compatible(a: str, b: str) -> bool:
+    """True cuando los expedientes pueden ser la misma obra.
+
+    Una fila del Excel puede traer varios expedientes separados por ``/``; en
+    ese caso basta con que uno de ellos coincida.
+    """
+    partes_a = [p for p in re.split(r"[/;]", a or "") if p.strip()]
+    partes_b = [p for p in re.split(r"[/;]", b or "") if p.strip()]
+    if not partes_a or not partes_b:
+        return False
+    return any(_expediente_mismo(pa, pb) for pa in partes_a for pb in partes_b)
+
+
+RUIDO_PROPIETARIO = {
+    "SA",
+    "SACL",
+    "SAC",
+    "SACSA",
+    "SAS",
+    "SRL",
+    "SRLS",
+    "EIRL",
+    "EIEIRL",
+    "SOCIEDAD",
+    "ANONIMA",
+    "CERRADA",
+    "LIMITADA",
+    "EMPRESA",
+    "CO",
+    "CIA",
+    "Y",
+    "DE",
+    "LA",
+    "EL",
+    "LOS",
+    "LAS",
+    "DEL",
+}
+
+
+def _tokens_propietario(valor) -> set[str]:
+    """Tokens con significado del nombre de un propietario (sin ruido societario)."""
+    limpio = _match_text(valor)
+    return {
+        token
+        for token in limpio.split()
+        if token not in RUIDO_PROPIETARIO and len(token) > 1
+    }
+
+
+def _propietario_compatible(owner_excel: str, owner_base: str) -> bool:
+    """True cuando el propietario del Excel y el de la base son la misma persona.
+
+    El propietario es la identidad de la obra: si NO coincide, el comprobante
+    o el expediente que coincidieron pertenecen a otra obra y la linea no se
+    puede pegar ahi (el legacy reutilizo comprobantes y expedientes entre
+    obras distintas).
+    """
+    tokens_excel = _tokens_propietario(owner_excel)
+    tokens_base = _tokens_propietario(owner_base)
+    if not tokens_excel or not tokens_base:
+        return True
+    if tokens_excel & tokens_base:
+        return True
+    # el legacy a veces escribia el nombre incompleto (o completo)
+    return tokens_excel <= tokens_base or tokens_base <= tokens_excel
+
+
+def _propietario_de(lcv) -> str:
+    """Nombre del propietario del proyecto de una liquidacion IO."""
+    lg = lcv.liquidacion_general
+    proyecto = getattr(lg, "proyecto", None)
+    return proyecto.nombre_propietario if proyecto else ""
+
+
 def _misma_obra(
     expediente_a: str,
     comprobante_a: str,
@@ -467,10 +629,13 @@ class Command(BaseCommand):
             diagnostico_index["por_propietario"].setdefault(clave_propietario, []).append((clave_distrito, lcv.cantidad_visitas))
             diagnostico_index["por_propietario_distrito"].setdefault((clave_propietario, clave_distrito), []).append(lcv.cantidad_visitas)
 
-        # Comprobantes indexados en memoria: (serie, numero) -> [(expediente, lcv)].
-        # El legacy reutilizo el mismo comprobante para dos obras, asi que la
-        # coincidencia por comprobante sola no alcanza: hay que mirar tambien
-        # el expediente.
+        # Comprobantes indexados en memoria: (serie, numero NORMALIZADO) ->
+        # [(expediente, lcv)]. El numero se indexa sin ceros a la izquierda
+        # porque el legacy lo escribio con ceros de mas en unas planillas
+        # (``B09-00006742``) y sin ellos en la base (``B09-0006742``): es el
+        # mismo comprobante. El legacy reutilizo el mismo comprobante para dos
+        # obras, asi que la coincidencia por comprobante sola no alcanza: hay
+        # que mirar tambien el expediente.
         comprobante_index = {}
         for comp in LiquidacionComprobante.objects.filter(activo=True).select_related(
             "liquidacion_general"
@@ -478,7 +643,7 @@ class Command(BaseCommand):
             lcv = lcv_por_liquidacion.get(comp.liquidacion_general_id)
             if lcv is None:
                 continue
-            clave = ((comp.serie or "").strip().upper(), (comp.numero or "").strip().upper())
+            clave = _match_comprobante(comp.serie or "", comp.numero or "")
             comprobante_index.setdefault(clave, []).append(
                 (_match_expediente(comp.liquidacion_general.expediente), lcv)
             )
@@ -491,6 +656,20 @@ class Command(BaseCommand):
                 "liquidacion_por_categoria_visitas_id"
             ).annotate(total=Sum("inspecciones_pagadas"))
         )
+
+        # Indice por numero de obra (con anio): el legacy partio una misma obra
+        # en varias liquidaciones (una con las visitas ya pagadas y otras con
+        # saldo). Si la liquidacion que le toca a una fila no tiene saldo, la
+        # visita se puede facturar en otra de esa misma obra.
+        obra_index = defaultdict(lambda: defaultdict(list))
+        for lcv in LiquidacionPorCategoriaVisitas.objects.filter(
+            liquidacion_general__tipo_liquidacion__codigo="INSPECCION_OBRA"
+        ).select_related("liquidacion_general"):
+            numero_obra, anio_obra = _dividir_expediente(
+                lcv.liquidacion_general.expediente
+            )
+            if numero_obra:
+                obra_index[numero_obra][anio_obra].append(lcv)
 
         for path in files:
             formula_ws = load_workbook(path, data_only=False).active
@@ -544,7 +723,7 @@ class Command(BaseCommand):
                 if exp_previo.upper() in {"TOTAL", "TOTALES", "SUB TOTAL", "SUBTOTAL"}:
                     continue
                 serie_previa, numero_previo = (comp_previo.split("-", 1) + [""])[:2]
-                clave_previa = (serie_previa.strip().upper(), numero_previo.strip().upper())
+                clave_previa = _match_comprobante(serie_previa, numero_previo)
                 exp_key_previa = _match_expediente(exp_previo)
                 for exp_key, lcv_previo in comprobante_index.get(clave_previa, []):
                     if exp_key == exp_key_previa:
@@ -596,7 +775,7 @@ class Command(BaseCommand):
                 serie, numero = (comprobante.split("-", 1) + [""])[:2]
                 candidatos = []
                 match_type = ""
-                clave_comprobante = (serie.strip().upper(), numero.strip().upper())
+                clave_comprobante = _match_comprobante(serie, numero)
                 clave_expediente = _match_expediente(expediente)
                 entradas_comprobante = comprobante_index.get(clave_comprobante, [])
                 # Nivel 1: expediente + comprobante (el expediente se compara
@@ -606,6 +785,14 @@ class Command(BaseCommand):
                     lcv
                     for exp_key, lcv in entradas_comprobante
                     if exp_key == clave_expediente
+                ]
+                # El propietario es la identidad de la obra: si el candidato
+                # es de OTRO propietario, el comprobante o el expediente que
+                # coincidieron son de otra obra (el legacy reutilizo ambos).
+                por_expediente_y_comprobante = [
+                    lcv
+                    for lcv in por_expediente_y_comprobante
+                    if _propietario_compatible(owner, _propietario_de(lcv))
                 ]
                 if len(por_expediente_y_comprobante) == 1:
                     candidato_n1 = por_expediente_y_comprobante[0]
@@ -629,6 +816,20 @@ class Command(BaseCommand):
                 elif len(por_expediente_y_comprobante) > 1:
                     candidatos = list(por_expediente_y_comprobante)
                     match_type = "EXPEDIENTE_COMPROBANTE_AMBIGUO"
+                # Nivel 1b: el comprobante es el mismo (normalizado) y el
+                # expediente esta escrito de otra forma (sin el anio, con I en
+                # vez de 1, con dos expedientes separados por /). Solo se acepta
+                # si el comprobante es UNICO en la base y el propietario
+                # coincide: si no, la fila queda sin liquidacion.
+                if not candidatos and len(entradas_comprobante) == 1:
+                    candidato_1b = entradas_comprobante[0][1]
+                    lg_candidato = candidato_1b.liquidacion_general
+                    owner_ok = _propietario_compatible(owner, _propietario_de(candidato_1b))
+                    if owner_ok and _expediente_compatible(
+                        expediente, lg_candidato.expediente
+                    ):
+                        candidatos = [candidato_1b]
+                        match_type = "COMPROBANTE_EXPEDIENTE_COMPATIBLE"
                 # Nivel 2: el comprobante es unico en la base. Se descarta si ya
                 # lo tomo otra fila de este libro o si esta reservado para la
                 # fila que si tiene la coincidencia exacta por expediente
@@ -639,6 +840,7 @@ class Command(BaseCommand):
                         for _exp_key, lcv in entradas_comprobante
                         if lcv.id not in used_lcv_ids
                         and reservado_n1.get(lcv.id, row) == row
+                        and _propietario_compatible(owner, _propietario_de(lcv))
                     ]
                     if len(libres) == 1:
                         candidatos = list(libres)
@@ -657,6 +859,7 @@ class Command(BaseCommand):
                         if (c.cantidad_visitas or 0) == (assigned_visits or 0)
                         and c.id not in used_lcv_ids
                         and reservado_n1.get(c.id, row) == row
+                        and _propietario_compatible(owner, _propietario_de(c))
                     ]
                     if len(por_expediente) == 1:
                         candidatos = list(por_expediente)
@@ -680,11 +883,31 @@ class Command(BaseCommand):
                         candidatos = composite
                         match_type = "COMPOSITE_AMBIGUO"
                 if not candidatos:
+                    # Ultimo intento: el comprobante o el expediente coinciden pero
+                    # la liquidacion es de OTRO propietario. No se factura ahi:
+                    # seria cobrar una obra por otra.
+                    razones = []
+                    for _exp_key, lcv in entradas_comprobante:
+                        if _propietario_compatible(owner, _propietario_de(lcv)):
+                            continue
+                        razones.append(
+                            f"N\u00b0 {_numero_liquidacion(lcv)} es de "
+                            f"'{_propietario_de(lcv)}'"
+                        )
+                    if razones and len(entradas_comprobante) == 1:
+                        motivo_extra = (
+                            "El comprobante coincide pero la liquidacion es de otra obra "
+                            f"({'; '.join(razones)}). No se factura para no imputar el "
+                            "trabajo a una obra que no es."
+                        )
+                    else:
+                        motivo_extra = ""
                     outcomes.append([path.name, cip, period[0], period[1], row, "NO_MATCH_COMPROBANTE", f"{expediente} | {comprobante}"])
                     registrar_equivalencia(
                         row, expediente, comprobante, owner, district, assigned_visits,
                         visitas_mes, previas, match_type, None, "NO_MATCH_COMPROBANTE",
-                        _diagnostico_sin_match(
+                        (motivo_extra + " " if motivo_extra else "")
+                        + _diagnostico_sin_match(
                             expediente, owner, district, assigned_visits, diagnostico_index
                         ),
                     )
@@ -729,6 +952,34 @@ class Command(BaseCommand):
                         "visitas IO que necesita el calculo de honorarios.",
                     )
                     continue
+                # Si la liquidacion candidata ya tiene TODAS sus visitas pagadas
+                # (saldo 0) pero la misma obra tiene otra liquidacion con
+                # saldo, se factura en esa: el legacy partio una misma obra en
+                # varias liquidaciones (una agotada + otras con saldo).
+                if visitas_mes:
+                    saldo_candidato = (lcv.cantidad_visitas or 0) - (
+                        pagadas_db_por_lcv.get(lcv.id, 0) or 0
+                    )
+                    if saldo_candidato <= 0:
+                        numero_obra, anio_obra = _dividir_expediente(
+                            lcv.liquidacion_general.expediente
+                        )
+                        alternativas = _misma_obra_por_numero(
+                            numero_obra,
+                            anio_obra,
+                            obra_index,
+                            used_lcv_ids | {lcv.id},
+                        )
+                        con_saldo = [
+                            alt
+                            for alt in alternativas
+                            if (alt.cantidad_visitas or 0)
+                            - (pagadas_db_por_lcv.get(alt.id, 0) or 0)
+                            >= visitas_mes
+                        ]
+                        if len(con_saldo) == 1:
+                            lcv = con_saldo[0]
+                            match_type = match_type + "_MISMA_OBRA_OTRA_LIQ"
                 match_counts[match_type] += 1
                 lcv_por_id[lcv.id] = lcv
                 if lcv.id in used_lcv_ids:

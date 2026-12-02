@@ -16,12 +16,18 @@ import { RH_PDF_PAGE_CSS } from "./rhPdfPage";
  * cortarían.
  *
  * @param item datos del RH (del backend)
+ * @param opciones `invertido` imprime el detalle en orden espejado al N° RH.
  */
 export async function printRhDelegadoMensual(
   item: ReciboHonorarioDelegadoMensual,
+  opciones: { invertido?: boolean } = {},
 ) {
-  await printReactPdf(<RhDelegadoMensualPdf item={item} />, item.id, {
-    pageCss: RH_PDF_PAGE_CSS,
-    width: "1040px",
-  });
+  await printReactPdf(
+    <RhDelegadoMensualPdf item={item} invertido={opciones.invertido} />,
+    item.id,
+    {
+      pageCss: RH_PDF_PAGE_CSS,
+      width: "1040px",
+    },
+  );
 }
