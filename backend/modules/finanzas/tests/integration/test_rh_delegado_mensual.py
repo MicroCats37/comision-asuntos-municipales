@@ -21,6 +21,8 @@ import uuid
 from decimal import Decimal
 from datetime import date
 from django.core.management import call_command
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from modules.entidades.domain.models.ubigeo import (
     UbigeoDepartamento,
@@ -37,6 +39,9 @@ from modules.liquidaciones.domain.models.tipo_liquidacion import TipoLiquidacion
 from modules.liquidaciones.domain.models.proyecto import Proyecto
 from modules.liquidaciones.domain.models.liquidacion.liquidacion_general.liquidacion import (
     LiquidacionGeneral,
+)
+from modules.liquidaciones.domain.models.liquidacion.liquidacion_general.comprobante import (
+    LiquidacionComprobante,
 )
 from modules.liquidaciones.domain.models.liquidacion.liquidacion_tipo.liquidacion_tipo import (
     LiquidacionPorcentajeObra,
@@ -61,6 +66,7 @@ from modules.finanzas.domain.services.flujos.rh_delegado_mensual_flujo import (
     RHDelegadoMensualCrearFlujo,
     RHDelegadoMensualDeleteFlujo,
     RHDelegadoMensualActualizarFlujo,
+    RHDelegadoMensualListFlujo,
 )
 from modules.finanzas.domain.schemas import (
     RHDelegadoActualizarIn,
@@ -501,6 +507,12 @@ def orquestador(core_service):
     return FinanzasOrchestrator(flujo=flujo, core=core_service)
 
 
+@pytest.fixture
+def list_flujo(core_service):
+    """Flujo de listado de RH Delegados (rama principal del orchestrator)."""
+    return RHDelegadoMensualListFlujo(core=core_service)
+
+
 def _payload(cip: str, periodo: int, mes: int, items: list[dict], delegado_operacion_id: str = "00000000-0000-0000-0000-000000000001"):
     """Helper para construir el payload de cotización del delegado."""
     return RHDelegadoCotizarIn(
@@ -554,6 +566,602 @@ def test_list_rh_mensuales_delegados_filtra_por_municipalidad(
     assert total == 1
     assert len(rows) == 1
     assert rows[0].id == recibo_municipalidad.id
+
+
+# ── Filtro por tipo de liquidación (semántica de OPERATIVIDAD) ───────────────────
+
+
+@pytest.fixture
+def tipo_taludes(db):
+    return TipoLiquidacionModel.objects.get_or_create(
+        codigo=TipoLiquidacionConst.TALUDES, defaults={"nombre": "Taludes"}
+    )[0]
+
+
+@pytest.fixture
+def delegado_operacion_taludes(
+    db, delegado, municipalidad, especialidad_estructuras, tipo_taludes
+):
+    """Mismo delegado, otra municipalidad no: mismo municipio, OTRO tipo."""
+    return DelegadoOperacion.objects.create(
+        delegado=delegado,
+        municipalidad=municipalidad,
+        especialidad_revision=especialidad_estructuras,
+        tipo_liquidacion=tipo_taludes,
+    )
+
+
+@pytest.fixture
+def delegado_operacion_wildcard(
+    db, delegado, municipalidad, especialidad_estructuras
+):
+    """Operatividad SIN tipo de liquidación (wildcard): válida para cualquier tipo."""
+    return DelegadoOperacion.objects.create(
+        delegado=delegado,
+        municipalidad=municipalidad,
+        especialidad_revision=especialidad_estructuras,
+        tipo_liquidacion=None,
+    )
+
+
+def _crear_rh_delegado(delegado, operacion, periodo=2026, mes=1):
+    """Crea un ReciboHonorarioDelegadoMensual con la operatividad indicada."""
+    return ReciboHonorarioDelegadoMensual.objects.create(
+        delegado=delegado,
+        delegado_operacion=operacion,
+        periodo=periodo,
+        mes=mes,
+        sub_total=Decimal("1000.00"),
+        renta_cip=Decimal("250.00"),
+        aporte_codemu=Decimal("50.00"),
+        fondo_comun=Decimal("100.00"),
+        neto_honorario=Decimal("600.00"),
+    )
+
+
+@pytest.mark.django_db
+def test_list_rh_mensuales_delegados_filtra_por_tipo_liquidacion(
+    core_service,
+    delegado,
+    delegado_operacion,
+    delegado_operacion_taludes,
+):
+    """
+    GIVEN: Un RH cuya operatividad es EDIFICACION y otro cuya operatividad es TALUDES
+    WHEN:  list_rh_mensuales_delegados_paginated(tipo_liquidacion_codigo=...)
+    THEN:  Solo devuelve los RH del tipo pedido — el tipo se toma de la OPERATIVIDAD
+    """
+    rh_edificacion = _crear_rh_delegado(delegado, delegado_operacion)
+    rh_taludes = _crear_rh_delegado(delegado, delegado_operacion_taludes)
+
+    rows, total = core_service.list_rh_mensuales_delegados_paginated(
+        page=1,
+        page_size=10,
+        tipo_liquidacion_codigo=TipoLiquidacionConst.EDIFICACION,
+    )
+    assert total == 1
+    assert [r.id for r in rows] == [rh_edificacion.id]
+
+    rows, total = core_service.list_rh_mensuales_delegados_paginated(
+        page=1,
+        page_size=10,
+        tipo_liquidacion_codigo=TipoLiquidacionConst.TALUDES,
+    )
+    assert total == 1
+    assert [r.id for r in rows] == [rh_taludes.id]
+
+
+@pytest.mark.django_db
+def test_list_rh_mensuales_delegados_tipo_excluye_operatividad_wildcard(
+    core_service,
+    delegado,
+    delegado_operacion_wildcard,
+):
+    """
+    GIVEN: Un RH cuya operatividad NO tiene tipo (wildcard)
+    WHEN:  se filtra por un tipo concreto
+    THEN:  el wildcard queda fuera (un tipo concreto no puede incluir un wildcard),
+           pero SIN filtro sigue apareciendo
+    """
+    _crear_rh_delegado(delegado, delegado_operacion_wildcard)
+
+    rows, total = core_service.list_rh_mensuales_delegados_paginated(
+        page=1,
+        page_size=10,
+        tipo_liquidacion_codigo=TipoLiquidacionConst.EDIFICACION,
+    )
+    assert total == 0
+    assert list(rows) == []
+
+    rows, total = core_service.list_rh_mensuales_delegados_paginated(
+        page=1,
+        page_size=10,
+    )
+    assert total == 1
+
+
+@pytest.mark.django_db
+def test_list_rh_mensuales_delegados_filtra_por_tipo_y_municipalidad(
+    core_service,
+    delegado,
+    municipalidad,
+    segunda_municipalidad,
+    delegado_operacion,
+    delegado_operacion_segunda_municipalidad,
+):
+    """
+    GIVEN: Dos RH de EDIFICACION, uno por municipalidad
+    WHEN:  se filtra por tipo Y municipalidad
+    THEN:  devuelve solo el RH que cumple ambas condiciones
+    """
+    rh_primera = _crear_rh_delegado(delegado, delegado_operacion)
+    _crear_rh_delegado(delegado, delegado_operacion_segunda_municipalidad)
+
+    rows, total = core_service.list_rh_mensuales_delegados_paginated(
+        page=1,
+        page_size=10,
+        tipo_liquidacion_codigo=TipoLiquidacionConst.EDIFICACION,
+        municipalidad_id=municipalidad.id,
+    )
+    assert total == 1
+    assert [r.id for r in rows] == [rh_primera.id]
+
+    rows, total = core_service.list_rh_mensuales_delegados_paginated(
+        page=1,
+        page_size=10,
+        tipo_liquidacion_codigo=TipoLiquidacionConst.EDIFICACION,
+        municipalidad_id=segunda_municipalidad.id,
+    )
+    assert total == 1
+    assert rows[0].delegado_operacion_id == (
+        delegado_operacion_segunda_municipalidad.id
+    )
+
+
+@pytest.mark.django_db
+def test_list_rh_mensuales_delegados_tipo_sin_coincidencias_devuelve_lista_vacia(
+    core_service,
+    delegado,
+    delegado_operacion,
+):
+    """
+    GIVEN: Un RH de EDIFICACION
+    WHEN:  se filtra por TALUDES (tipo válido, sin coincidencias)
+    THEN:  lista vacía y total 0 — "no hay datos" NO es un error
+    """
+    _crear_rh_delegado(delegado, delegado_operacion)
+
+    rows, total = core_service.list_rh_mensuales_delegados_paginated(
+        page=1,
+        page_size=10,
+        tipo_liquidacion_codigo=TipoLiquidacionConst.TALUDES,
+    )
+    assert total == 0
+    assert list(rows) == []
+
+
+@pytest.mark.django_db
+def test_list_rh_mensuales_delegados_tipo_sin_paginacion(
+    core_service,
+    delegado,
+    delegado_operacion,
+    delegado_operacion_taludes,
+):
+    """
+    GIVEN: Un RH de EDIFICACION y uno de TALUDES
+    WHEN:  se filtra por EDIFICACION con sin_paginacion=True
+    THEN:  devuelve el conjunto completo filtrado (el Excel no se pagina)
+    """
+    _crear_rh_delegado(delegado, delegado_operacion)
+    _crear_rh_delegado(delegado, delegado_operacion_taludes)
+
+    rows, total = core_service.list_rh_mensuales_delegados_paginated(
+        page=1,
+        page_size=10,
+        tipo_liquidacion_codigo=TipoLiquidacionConst.EDIFICACION,
+        sin_paginacion=True,
+    )
+    assert total == 1
+    assert len(rows) == 1
+
+
+@pytest.mark.django_db
+def test_orchestrator_lista_por_tipo_liquidacion_fallback_inline(
+    orquestador,
+    core_service,
+    delegado,
+    delegado_operacion,
+    delegado_operacion_taludes,
+):
+    """
+    GIVEN: El orchestrator SIN el flujo inyectado (fallback inline)
+    WHEN:  se lista filtrando por tipo de liquidación
+    THEN:  el filtro viaja igual — no se pierde en el camino alternativo
+    """
+    rh_taludes = _crear_rh_delegado(delegado, delegado_operacion_taludes)
+    _crear_rh_delegado(delegado, delegado_operacion)
+
+    results, total = orquestador.listar_rh_mensual_delegados_proceso(
+        page=1,
+        page_size=10,
+        tipo_liquidacion_codigo=TipoLiquidacionConst.TALUDES,
+    )
+    assert total == 1
+    assert [r.id for r in results] == [str(rh_taludes.id)]
+
+
+@pytest.mark.django_db
+def test_orchestrator_lista_por_tipo_liquidacion_con_flujo(
+    core_service,
+    delegado,
+    delegado_operacion,
+    delegado_operacion_taludes,
+):
+    """
+    GIVEN: El orchestrator CON el flujo de listado inyectado
+    WHEN:  se lista filtrando por tipo de liquidación
+    THEN:  el filtro viaja por la rama principal también
+    """
+    from modules.finanzas.domain.services.finanzas_orchestrator import (
+        FinanzasOrchestrator,
+    )
+    from modules.finanzas.domain.services.flujos.finanzas_flujo import FinanzasFlujo
+    from modules.finanzas.domain.services.flujos.rh_delegado_mensual_flujo import (
+        RHDelegadoMensualListFlujo,
+    )
+
+    rh_edificacion = _crear_rh_delegado(delegado, delegado_operacion)
+    _crear_rh_delegado(delegado, delegado_operacion_taludes)
+
+    orquestador = FinanzasOrchestrator(
+        flujo=FinanzasFlujo(core=core_service),
+        core=core_service,
+        rh_delegado_mensual_list_flujo=RHDelegadoMensualListFlujo(core=core_service),
+    )
+
+    results, total = orquestador.listar_rh_mensual_delegados_proceso(
+        page=1,
+        page_size=10,
+        tipo_liquidacion_codigo=TipoLiquidacionConst.EDIFICACION,
+    )
+    assert total == 1
+    assert [r.id for r in results] == [str(rh_edificacion.id)]
+
+
+@pytest.mark.django_db
+def test_endpoint_recibos_delegados_tipo_invalido_retorna_400(auth_client, db):
+    """
+    GIVEN: Un query param tipo_liquidacion_codigo con un código que no existe
+    WHEN:  GET /finanzas/recibos-delegados
+    THEN:  400 con la lista de valores válidos
+    """
+    response = auth_client.get(
+        "/finanzas/recibos-delegados?tipo_liquidacion_codigo=NO_EXISTE"
+    )
+
+    assert response.status_code == 400
+    body = response.json()
+    assert body["success"] is False
+    assert "tipo_liquidacion_codigo inválido" in body["error"]["message"]
+
+
+@pytest.mark.django_db
+def test_endpoint_recibos_delegados_tipo_sin_coincidencias_devuelve_lista_vacia(
+    auth_client,
+    db,
+    delegado,
+    delegado_operacion,
+):
+    """
+    GIVEN: Un RH de EDIFICACION
+    WHEN:  GET /finanzas/recibos-delegados?tipo_liquidacion_codigo=TALUDES
+    THEN:  200 con items vacío y total 0 — sin error y sin toast de error
+    """
+    _crear_rh_delegado(delegado, delegado_operacion)
+
+    response = auth_client.get(
+        "/finanzas/recibos-delegados"
+        "?page=1&page_size=20&tipo_liquidacion_codigo=TALUDES"
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["success"] is True
+    assert body["data"]["items"] == []
+    assert body["data"]["total"] == 0
+
+
+@pytest.mark.django_db
+def test_endpoint_recibos_delegados_filtra_por_tipo_liquidacion(
+    auth_client,
+    db,
+    delegado,
+    delegado_operacion,
+    delegado_operacion_taludes,
+):
+    """
+    GIVEN: Un RH de EDIFICACION y uno de TALUDES
+    WHEN:  GET /finanzas/recibos-delegados?tipo_liquidacion_codigo=TALUDES
+    THEN:  devuelve solo el RH de TALUDES
+    """
+    _crear_rh_delegado(delegado, delegado_operacion)
+    rh_taludes = _crear_rh_delegado(delegado, delegado_operacion_taludes)
+
+    response = auth_client.get(
+        "/finanzas/recibos-delegados"
+        "?page=1&page_size=20&tipo_liquidacion_codigo=TALUDES"
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["success"] is True
+    assert body["data"]["total"] == 1
+    assert [item["id"] for item in body["data"]["items"]] == [str(rh_taludes.id)]
+
+
+# ── Performance: el listado no debe generar N+1 ────────────────────────────────
+
+
+def _crear_proyecto(indice: int):
+    """Proyecto propio por liquidación (una LiquidacionGeneral por proyecto).
+
+    `distrito` se deja en NULL a propósito: el test no lo necesita y Evita
+    que el flush del teardown choque con el orden de borrado de los ubigeos.
+    """
+    return Proyecto.objects.create(
+        nombre_propietario=f"Propietario {indice}",
+        direccion=f"Av. Test {indice}",
+        distrito=None,
+        entidad_tipo_documento="RUC",
+        entidad_numero_documento=f"2045678{indice:04d}",
+        entidad_razon_social=f"Propietario {indice}",
+    )
+
+
+def _crear_liquidacion_general(
+    municipalidad,
+    tipo_liquidacion,
+    usuario,
+    indice: int,
+    igv,
+    uit,
+):
+    """LiquidacionGeneral mínima para colgarle un detalle de RH."""
+    return LiquidacionGeneral.objects.create(
+        proyecto=_crear_proyecto(indice),
+        municipalidad=municipalidad,
+        tipo_liquidacion=tipo_liquidacion,
+        usuario_creador=usuario,
+        expediente=f"EXP-PERF-{indice:04d}",
+        estado="REGISTRADO",
+        sub_total=Decimal("1000.00"),
+        total=Decimal("1180.00"),
+        igv_id=igv,
+        uit_id=uit,
+        numero_revision=1,
+    )
+
+
+def _crear_rh_con_detalles(
+    delegado, operacion, liquidaciones, especialidad, periodo=2026, mes=1
+):
+    """RH con un detalle por liquidación (para medir el costo del listado)."""
+    recibo = ReciboHonorarioDelegadoMensual.objects.create(
+        delegado=delegado,
+        delegado_operacion=operacion,
+        periodo=periodo,
+        mes=mes,
+        sub_total=Decimal("1000.00"),
+        renta_cip=Decimal("250.00"),
+        aporte_codemu=Decimal("50.00"),
+        fondo_comun=Decimal("100.00"),
+        neto_honorario=Decimal("600.00"),
+    )
+    for indice, lg in enumerate(liquidaciones):
+        ld = LiquidacionDelegado.objects.create(
+            liquidacion=lg,
+            delegado=delegado,
+            especialidad_revision=especialidad,
+            numero_rh=f"RH-{periodo}-{mes:02d}-{indice}",
+            periodo=periodo,
+            mes=mes,
+            dictamen_revision="FAVORABLE",
+            fecha_presentacion=date(2026, mes, 15),
+            fecha_revision=date(2026, mes, 20),
+            delegado_operacion=operacion,
+        )
+        DetalleHonorarioDelegado.objects.create(
+            recibo_mensual=recibo,
+            liquidacion_delegado=ld,
+            imp_bruto=Decimal("1000.00"),
+            sub_total=Decimal("1000.00"),
+            renta_cip=Decimal("250.00"),
+            aporte_codemu=Decimal("50.00"),
+            fondo_comun=Decimal("100.00"),
+            neto_honorario=Decimal("600.00"),
+        )
+    return recibo
+
+
+@pytest.mark.django_db
+def test_listado_rh_delegados_no_genera_n_plus_uno(
+    list_flujo,
+    delegado,
+    delegado_operacion,
+    proyecto,
+    municipalidad,
+    tipo_edificacion,
+    usuario_liquidacion,
+    igv_vigente,
+    uit_vigente,
+    especialidad_estructuras,
+    tasa_delegado_vigente,
+):
+    """
+    GIVEN: El listado de RH Delegados (arma variables de cálculo y comprobante
+           activo por detalle)
+    WHEN:  Se lista con 1 RH y después con 4 RHs
+    THEN:  El número de queries es el MISMO — el listado no tiene N+1.
+
+    Antes: 1 query por RH (tasa vigente) + 1 query por detalle (comprobante
+    activo). Ahora: 1 query de tasas + 1 prefetch de comprobantes.
+    """
+
+    def _armar(cantidad):
+        for n in range(cantidad):
+            liquidaciones = [
+                _crear_liquidacion_general(
+                    municipalidad,
+                    tipo_edificacion,
+                    usuario_liquidacion,
+                    n * 10 + i,
+                    igv_vigente,
+                    uit_vigente,
+                )
+                for i in range(2)
+            ]
+            _crear_rh_con_detalles(
+                delegado,
+                delegado_operacion,
+                liquidaciones,
+                especialidad_estructuras,
+                periodo=2026,
+                mes=n + 1,
+            )
+
+    _armar(1)
+    with CaptureQueriesContext(connection) as ctx:
+        _, total = list_flujo.listar_rh_mensuales_delegados_proceso(
+            page=1, page_size=50
+        )
+    queries_con_1_rh = len(ctx.captured_queries)
+    sql_con_1_rh = [q["sql"] for q in ctx.captured_queries]
+    assert total == 1
+
+    _armar(3)
+    with CaptureQueriesContext(connection) as ctx:
+        _, total = list_flujo.listar_rh_mensuales_delegados_proceso(
+            page=1, page_size=50
+        )
+    queries_con_4_rhs = len(ctx.captured_queries)
+    sql_con_4_rhs = [q["sql"] for q in ctx.captured_queries]
+    assert total == 4
+
+    assert queries_con_1_rh == queries_con_4_rhs, (
+        f"el listado escaló con los datos: {queries_con_1_rh} queries con 1 RH "
+        f"y {queries_con_4_rhs} con 4 RHs.\n"
+        f"Queries con 1 RH:\n"
+        + "\n".join(f"  - {q[:160]}" for q in sql_con_1_rh)
+        + "\nQueries con 4 RHs:\n"
+        + "\n".join(f"  - {q[:160]}" for q in sql_con_4_rhs)
+    )
+    assert queries_con_4_rhs <= 8, (
+        f"el listado debería usar pocas queries fijas, usó {queries_con_4_rhs}"
+    )
+
+
+@pytest.mark.django_db
+def test_listado_rh_delegados_incluye_comprobante_activo_sin_query_por_detalle(
+    list_flujo,
+    delegado,
+    delegado_operacion,
+    proyecto,
+    municipalidad,
+    tipo_edificacion,
+    usuario_liquidacion,
+    igv_vigente,
+    uit_vigente,
+    especialidad_estructuras,
+    tasa_delegado_vigente,
+):
+    """
+    GIVEN: Un detalle cuyo comprobante ACTIVO está en la liquidación
+    WHEN:  Se lista el RH
+    THEN:  El comprobante activo viene en el resultado — resuelto por el
+           prefetch, no por una query por detalle
+    """
+    liquidacion = _crear_liquidacion_general(
+        municipalidad,
+        tipo_edificacion,
+        usuario_liquidacion,
+        999,
+        igv_vigente,
+        uit_vigente,
+    )
+    LiquidacionComprobante.objects.create(
+        liquidacion_general=liquidacion,
+        tipo_comprobante="FACTURA",
+        serie="F001",
+        numero="0001",
+        fecha_emision=date(2026, 1, 10),
+        monto=Decimal("1180.00"),
+        activo=True,
+    )
+    _crear_rh_con_detalles(
+        delegado,
+        delegado_operacion,
+        [liquidacion],
+        especialidad_estructuras,
+    )
+
+    results, _ = list_flujo.listar_rh_mensuales_delegados_proceso(
+        page=1, page_size=50
+    )
+
+    assert len(results) == 1
+    detalles = results[0].detalles
+    assert len(detalles) == 1
+    assert detalles[0].comprobante_activo is not None
+    assert detalles[0].comprobante_activo.serie == "F001"
+    assert detalles[0].comprobante_activo.numero == "0001"
+
+
+@pytest.mark.django_db
+def test_listado_rh_delegados_usa_las_tasas_vigentes_por_tipo(
+    list_flujo,
+    delegado,
+    delegado_operacion,
+    tipo_edificacion,
+    tipo_taludes,
+    delegado_operacion_taludes,
+    tasa_delegado_vigente,
+):
+    """
+    GIVEN: Dos operatividades con tipos distintos (EDIFICACION y TALUDES) y
+           una tasa vigente de EDIFICACION
+    WHEN:  Se listan los RH de ambas operatividades
+    THEN:  Cada RH trae las TASAS de SU tipo — el mapa se resuelve una vez,
+           no una query por RH
+    """
+    TasaDelegado.objects.create(
+        nombre="Tasas Taludes",
+        tipo_liquidacion=tipo_taludes,
+        renta_cip=Decimal("0.30"),
+        aporte_codemu=Decimal("0.06"),
+        fondo_comun=Decimal("0.12"),
+        periodo_inicio=date(1900, 1, 1),
+        periodo_fin=None,
+    )
+
+    rh_edificacion = _crear_rh_delegado(delegado, delegado_operacion)
+    rh_taludes = _crear_rh_delegado(delegado, delegado_operacion_taludes)
+
+    results, total = list_flujo.listar_rh_mensuales_delegados_proceso(
+        page=1, page_size=50
+    )
+    assert total == 2
+    por_id = {r.id: r for r in results}
+
+    variables_edificacion = por_id[str(rh_edificacion.id)].variables_calculo
+    variables_taludes = por_id[str(rh_taludes.id)].variables_calculo
+
+    assert variables_edificacion.tasa_renta_cip == Decimal("0.25")
+    assert variables_edificacion.tasa_aporte_codemu == Decimal("0.05")
+    assert variables_edificacion.tasa_fondo_comun == Decimal("0.10")
+
+    assert variables_taludes.tasa_renta_cip == Decimal("0.30")
+    assert variables_taludes.tasa_aporte_codemu == Decimal("0.06")
+    assert variables_taludes.tasa_fondo_comun == Decimal("0.12")
 
 
 @pytest.mark.django_db

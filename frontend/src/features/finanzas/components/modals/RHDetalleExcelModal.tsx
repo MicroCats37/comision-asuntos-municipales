@@ -41,6 +41,7 @@ import {
   formatDelegadoRow,
   formatInspectorRow,
 } from "@/features/finanzas/components/tables/RHDetalleTable.types";
+import { TIPOS_LIQUIDACION_DELEGADO } from "@/features/finanzas/constants/tipos-liquidacion";
 import { useRHDetalleDelegados } from "@/features/finanzas/hooks/useRHDetalleDelegados";
 import { useRHDetalleInspectores } from "@/features/finanzas/hooks/useRHDetalleInspectores";
 import {
@@ -74,18 +75,6 @@ const MESES: SearchableSelectOption[] = [
   { value: "10", label: "10 - Octubre" },
   { value: "11", label: "11 - Noviembre" },
   { value: "12", label: "12 - Diciembre" },
-];
-
-/** Tipos de liquidación disponibles para el detalle de Delegados. */
-export const RH_DETALLE_TIPOS_LIQUIDACION: Array<{
-  codigo: string;
-  label: string;
-}> = [
-  { codigo: "EDIFICACION", label: "Edificación" },
-  { codigo: "HABILITACION_URBANA", label: "Habilitación Urbana" },
-  { codigo: "MECANICA_SUELOS", label: "Mecánica de Suelos" },
-  { codigo: "IMPACTO_VIAL", label: "Impacto Vial" },
-  { codigo: "TALUDES", label: "Taludes" },
 ];
 
 /** Stepper del modal — misma línea UI que los wizards de RH mensual. */
@@ -123,7 +112,7 @@ export function RHDetalleExcelModal({
   const [periodo, setPeriodo] = useState<string>("");
   const [mes, setMes] = useState<string>("");
   const [tipoCodigo, setTipoCodigo] = useState<string>(
-    RH_DETALLE_TIPOS_LIQUIDACION[0].codigo,
+    TIPOS_LIQUIDACION_DELEGADO[0].codigo,
   );
   const [cip, setCip] = useState<string>("");
   const [municipalidadId, setMunicipalidadId] = useState<string>("");
@@ -210,7 +199,7 @@ export function RHDetalleExcelModal({
     setStep(1);
     setPeriodo("");
     setMes("");
-    setTipoCodigo(RH_DETALLE_TIPOS_LIQUIDACION[0].codigo);
+    setTipoCodigo(TIPOS_LIQUIDACION_DELEGADO[0].codigo);
     setCip("");
     setMunicipalidadId("");
     setNumeroLiquidacion("");
@@ -333,7 +322,7 @@ export function RHDetalleExcelModal({
             <div className="space-y-2">
               <Label>Tipo de liquidación *</Label>
               <div className="flex flex-wrap gap-2">
-                {RH_DETALLE_TIPOS_LIQUIDACION.map((t) => (
+                {TIPOS_LIQUIDACION_DELEGADO.map((t) => (
                   <button
                     key={t.codigo}
                     type="button"

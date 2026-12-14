@@ -27,10 +27,12 @@ import { ReciboHonorarioDelegadoMensualCard } from "@/features/finanzas/componen
 import { RecibosDelegadosFiltroModal } from "@/features/finanzas/components/filtros";
 import { RHMensualExcelModal } from "@/features/finanzas/components/modals/RHMensualExcelModal";
 import { RhDelegadoMensualModal } from "@/features/finanzas/components/modals/RhDelegadoMensualModal";
+import { labelTipoLiquidacionDelegado } from "@/features/finanzas/constants/tipos-liquidacion";
 import { useEliminarReciboDelegado } from "@/features/finanzas/hooks/useEliminarReciboDelegado";
 import { useRecibosDelegados } from "@/features/finanzas/hooks/useRecibosDelegados";
 import { useRecibosDelegadosFiltersUrl } from "@/features/finanzas/hooks/useRecibosDelegadosFiltersUrl";
 import type { ReciboHonorarioDelegadoMensual } from "@/features/finanzas/schemas/recibo-honorario.schema";
+import { aplicarExclusionGlobalVsDelegado } from "@/features/finanzas/utils/filtro-global-vs-delegado";
 import { useMunicipalidades } from "@/features/liquidaciones/hooks/useMunicipalidades";
 import { useUrlPagination } from "@/hooks/system/useUrlPagination";
 
@@ -65,13 +67,15 @@ export function RecibosDelegadosView() {
       municipalidadId: filtros.municipalidad_id,
       periodo: filtros.periodo,
       mes: filtros.mes,
+      tipoLiquidacionCodigo: filtros.tipo_liquidacion_codigo,
     });
 
   const hasActiveFilters = Boolean(
     filtros.delegado_cip ||
       filtros.municipalidad_id ||
       filtros.periodo ||
-      filtros.mes,
+      filtros.mes ||
+      filtros.tipo_liquidacion_codigo,
   );
 
   const handleDelete = (id: string, cip: string) => {
@@ -103,6 +107,7 @@ export function RecibosDelegadosView() {
     filtros.municipalidad_id,
     filtros.periodo,
     filtros.mes,
+    filtros.tipo_liquidacion_codigo,
   ].filter(Boolean).length;
 
   /** Abre el wizard de RH mensual en modo edición sobre el recibo elegido. */
@@ -205,6 +210,18 @@ export function RecibosDelegadosView() {
                   },
                 ]
               : []),
+            ...(filtros.tipo_liquidacion_codigo
+              ? [
+                  {
+                    key: "tipo_liquidacion_codigo" as const,
+                    label: "Tipo",
+                    value:
+                      labelTipoLiquidacionDelegado(
+                        filtros.tipo_liquidacion_codigo,
+                      ) ?? filtros.tipo_liquidacion_codigo,
+                  },
+                ]
+              : []),
           ]}
           onRemove={removeFilter}
           onClearAll={clearFiltros}
@@ -300,7 +317,9 @@ export function RecibosDelegadosView() {
         onOpenChange={setFiltroModalOpen}
         initialFiltros={filtros}
         onApply={(nuevos) => {
-          setFiltros(nuevos);
+          // Los filtros globales (municipalidad / tipo) desplazan al
+          // particular (CIP del delegado): el CIP sale de la query.
+          setFiltros(aplicarExclusionGlobalVsDelegado(nuevos));
           setFiltroModalOpen(false);
         }}
       />

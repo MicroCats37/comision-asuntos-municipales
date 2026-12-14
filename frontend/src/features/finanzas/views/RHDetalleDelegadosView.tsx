@@ -26,15 +26,13 @@ import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components-app/pages/PageHeader";
 import { RHDetalleVerDetalleModal } from "@/features/finanzas/components/detail/RHDetalleVerDetalleModal";
 import { RHDetalleDelegadosFiltroModal } from "@/features/finanzas/components/filtros";
-import {
-  RH_DETALLE_TIPOS_LIQUIDACION,
-  RHDetalleExcelModal,
-} from "@/features/finanzas/components/modals/RHDetalleExcelModal";
+import { RHDetalleExcelModal } from "@/features/finanzas/components/modals/RHDetalleExcelModal";
 import { RHDetalleDelegadosTable } from "@/features/finanzas/components/tables/RHDetalleDelegadosTable";
 import type {
   DetalleDelegadoRow,
   RHDetalleRowAction,
 } from "@/features/finanzas/components/tables/RHDetalleTable.types";
+import { TIPOS_LIQUIDACION_DELEGADO } from "@/features/finanzas/constants/tipos-liquidacion";
 import { useRHDetalleDelegados } from "@/features/finanzas/hooks/useRHDetalleDelegados";
 import { useRHDetalleDelegadosFiltersUrl } from "@/features/finanzas/hooks/useRHDetalleDelegadosFiltersUrl";
 import { useMunicipalidades } from "@/features/liquidaciones/hooks/useMunicipalidades";
@@ -48,7 +46,7 @@ const KIND_ICON: LucideIcon = User;
  * ese flujo es exclusivo de inspectores, no de delegados).
  * El orden define el índice para el sliding indicator del segmented control.
  */
-const TIPOS_LIQUIDACION_TABS = RH_DETALLE_TIPOS_LIQUIDACION;
+const TIPOS_LIQUIDACION_TABS = TIPOS_LIQUIDACION_DELEGADO;
 
 const DEFAULT_TIPO_CODIGO = TIPOS_LIQUIDACION_TABS[0].codigo;
 

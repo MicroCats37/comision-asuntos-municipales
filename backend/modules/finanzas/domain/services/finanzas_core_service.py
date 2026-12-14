@@ -57,6 +57,35 @@ from modules.liquidaciones.domain.services.core.liquidacion_tipo.liquidacion_con
 from modules.liquidaciones.domain.constants import EstadoLiquidacion
 from core.exceptions import ConflictError, NotFoundError
 
+# ── Liquidaciones específicas (OneToOne inversas) ─────────────────────────────────
+# Cada tipo de liquidación tiene su tabla específica con el campo `numero`.
+# Resolverlas con `getattr(lg, related_name)` sin select_related dispara una
+# query POR DETALLE (N+1). Con select_related entran en el mismo JOIN.
+#
+# Espejo de RELATED_NAME_BY_TIPO de los helpers del RH Delegado.
+RELATED_NAME_ESPECIFICAS_LIQUIDACION = (
+    "edificaciones",
+    "taludes",
+    "habilitacion_urbana",
+    "mecanica_suelos",
+    "inspeccion_obra",
+    "impacto_vial",
+)
+
+# select_related de los detalles del RH Delegado: cabecera + tipo + las
+# liquidaciones específicas (para el número) — todo en el mismo JOIN.
+_SELECT_RELATED_DETALLE_RH_DELEGADO = (
+    "liquidacion_delegado__liquidacion",
+    "liquidacion_delegado__delegado_operacion",
+    # PO wrapper — estrategia_cotizacion / total_explicito.
+    "liquidacion_delegado__liquidacion__liquidacion_porcentaje_obra",
+    # Tipo de la liquidación (para resolver la específica correcta).
+    "liquidacion_delegado__liquidacion__tipo_liquidacion",
+) + tuple(
+    f"liquidacion_delegado__liquidacion__{nombre}"
+    for nombre in RELATED_NAME_ESPECIFICAS_LIQUIDACION
+)
+
 
 def _parse_periodo_year(periodo: str) -> Optional[int]:
     """Extrae el año (int) de un periodo 'YYYY-MM'. None si no parseable."""
@@ -206,6 +235,43 @@ class FinanzasCoreService:
             .order_by("-periodo_inicio")
             .first()
         )
+
+    def get_tasas_delegado_vigentes_por_tipo(
+        self,
+        tipo_liquidacion_ids: Optional[list[uuid.UUID]] = None,
+        fecha: date | None = None,
+    ) -> dict[uuid.UUID, TasaDelegado]:
+        """
+        Devuelve el TasaDelegado vigente de cada tipo de liquidación en UNA query.
+
+        Existe para eliminar el N+1 de `get_tasa_delegado_vigente()`: al construir
+        el listado de RH Delegados se necesita la tasa de cada RH, y llamarla por
+        fila genera una query por RH (y peor con `sin_paginacion`, donde se
+        recorre el conjunto completo).
+
+        Como hay pocos tipos de liquidación (6), se piden TODOS juntos y se
+        devuelve un mapa por `tipo_liquidacion_id`.
+
+        Args:
+            tipo_liquidacion_ids: IDs de los tipos a consultar. Si es None,
+                devuelve las tasas vigentes de todos los tipos.
+            fecha: Fecha de vigencia. Defaults a hoy.
+
+        Returns:
+            Dict {tipo_liquidacion_id: TasaDelegado} con la tasa vigente más
+            reciente de cada tipo (mismo criterio que `.first()`).
+        """
+        if fecha is None:
+            fecha = date.today()
+        qs = TasaDelegado.objects.vigentes(fecha).order_by("-periodo_inicio")
+        if tipo_liquidacion_ids is not None:
+            qs = qs.filter(tipo_liquidacion_id__in=tipo_liquidacion_ids)
+        mapa: dict[uuid.UUID, TasaDelegado] = {}
+        for tasa in qs:
+            # El queryset viene ordenado por -periodo_inicio: el primero de cada
+            # tipo es el más reciente (equivalente a .first() por tipo).
+            mapa.setdefault(tasa.tipo_liquidacion_id, tasa)
+        return mapa
 
     def get_rango_para_monto(
         self,
@@ -2010,6 +2076,7 @@ class FinanzasCoreService:
         municipalidad_id: uuid.UUID | None = None,
         periodo: int | None = None,
         mes: int | None = None,
+        tipo_liquidacion_codigo: str | None = None,
         sin_paginacion: bool = False,
     ) -> tuple[list[ReciboHonorarioDelegadoMensual], int]:
         """
@@ -2024,6 +2091,11 @@ class FinanzasCoreService:
             municipalidad_id: Filter by delegado_operacion.municipalidad_id.
             periodo: Filter by año (from ReciboHonorarioDelegadoMensual.periodo).
             mes: Filter by mes (from ReciboHonorarioDelegadoMensual.mes).
+            tipo_liquidacion_codigo: Filter por el tipo de liquidación de la
+                OPERATIVIDAD (delegado_operacion__tipo_liquidacion__codigo).
+                El RH maestro no tiene columna de tipo propia.
+                Los RH con operatividad NULA (legados) y las operatividades
+                wildcard quedan fuera cuando se filtra por un tipo concreto.
             sin_paginacion: When True devuelve el conjunto COMPLETO filtrado en
                 una sola respuesta (sin slicing).
 
@@ -2041,11 +2113,22 @@ class FinanzasCoreService:
                 Prefetch(
                     "detalles",
                     queryset=DetalleHonorarioDelegado.objects.select_related(
-                        "liquidacion_delegado__liquidacion",
-                        "liquidacion_delegado__delegado_operacion",
-                        # PO wrapper — estrategia_cotizacion / total_explicito.
-                        "liquidacion_delegado__liquidacion__liquidacion_porcentaje_obra",
-                    ).filter(recibo_mensual__isnull=False),
+                        *_SELECT_RELATED_DETALLE_RH_DELEGADO
+                    )
+                    .filter(recibo_mensual__isnull=False)
+                    .prefetch_related(
+                        # Comprobante activo de cada liquidación, TODOS de
+                        # golpe en UNA query. Sin esto, _resolve_comprobante_activo
+                        # cae al fallback `lg.comprobantes.filter(...).first()`
+                        # y dispara una query POR DETALLE (N+1).
+                        Prefetch(
+                            "liquidacion_delegado__liquidacion__comprobantes",
+                            queryset=LiquidacionComprobante.objects.filter(
+                                activo=True
+                            ).order_by("-fecha_emision", "-id"),
+                            to_attr="comprobantes_activos",
+                        )
+                    ),
                 ),
             )
             .order_by("-periodo", "-mes", "-fecha_registro")
@@ -2059,6 +2142,12 @@ class FinanzasCoreService:
             qs = qs.filter(periodo=periodo)
         if mes is not None:
             qs = qs.filter(mes=mes)
+        if tipo_liquidacion_codigo is not None:
+            # El tipo de liquidación del RH vive en su OPERATIVIDAD: el RH
+            # maestro no tiene columna de tipo propia.
+            qs = qs.filter(
+                delegado_operacion__tipo_liquidacion__codigo=tipo_liquidacion_codigo
+            )
 
         total = qs.count()
         if sin_paginacion:

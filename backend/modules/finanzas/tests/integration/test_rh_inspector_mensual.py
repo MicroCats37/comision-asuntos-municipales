@@ -578,7 +578,7 @@ def test_cotizar_expediente_no_pertenece_al_inspector(
         categoria="A",
         tarifa_aplicada=tarifa_visitas_io,
     )
-    LiquidacionInspector.objects.create(
+    otro_vinculo = LiquidacionInspector.objects.create(
         liquidacion=lcv_otro,
         inspector=inspector2,
         especialidad_revision=liquidacion_inspector.especialidad_revision,
@@ -595,6 +595,22 @@ def test_cotizar_expediente_no_pertenece_al_inspector(
             )
         )
     assert excinfo.value.status_code == 400
+
+    # La importacion historica RH puede conservar al unico inspector asignado
+    # aunque el recibo pertenezca a otra persona. El flujo normal sigue siendo
+    # estricto porque el opt-in solo lo usa el comando de importacion.
+    result = cotizar_flujo.cotizar(
+        _payload(
+            cip=perfil_ingeniero_inspector.cip,
+            periodo=2026,
+            mes=1,
+            items=[{"exp_liqui": lg_otro.expediente, "cantidad_visitas": 1}],
+        ),
+        allow_existing_io_inspector=True,
+    )
+    assert result.inspector.id == str(inspector.id)
+    assert result.items[0].liquidacion_inspector_id == str(otro_vinculo.id)
+    assert LiquidacionInspector.objects.filter(liquidacion=lcv_otro).count() == 1
 
 
 @pytest.mark.django_db

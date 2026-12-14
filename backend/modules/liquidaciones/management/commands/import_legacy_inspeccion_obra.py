@@ -1884,6 +1884,92 @@ def _importes_por_logica(
     return subtotal, total
 
 
+def _tarifa_por_pct(pct: Decimal | None):
+    """Tarifa del catalogo cuyo % de UIT coincide con el dado."""
+    if pct is None:
+        return None
+    for t in TarifaPorCategoriaVisitas.objects.all():
+        if abs(Decimal(t.porcentaje_uit) - pct) <= Decimal("0.00001"):
+            return t
+    return None
+
+
+def _pct_implicito(sub_total, cantidad_visitas, uit_epoca) -> Decimal | None:
+    """% de UIT que implica el propio importe de la liquidacion.
+
+    SUBTOTAL = NROREV x TASA x UIT  ->  TASA = SUBTOTAL / (NROREV x UIT)
+    """
+    if not sub_total or not cantidad_visitas or not uit_epoca:
+        return None
+    return (
+        Decimal(sub_total) / (Decimal(cantidad_visitas) * Decimal(uit_epoca))
+    ).quantize(Decimal("0.000001"))
+
+
+def _completar_tarifa_inferida(
+    command,
+    liquidacion_visitas,
+    liquidacion_general,
+    uit_epoca,
+) -> bool:
+    """Completa el desglose (% UIT + tarifa) deduciendo la categoria.
+
+    Cuando el legacy no trajo categoria utilizable, el % de UIT se puede
+    deducir del propio importe de la liquidacion (que ya esta valuado con el
+    UIT de su epoca). Si ese % cae exacto en una tarifa del catalogo, se
+    asigna: el importe no cambia, solo se completa el desglose que el admin
+    muestra como 0,00%.
+
+    Returns True si se completo el desglose.
+    """
+    if liquidacion_visitas.porcentaje_uit is not None:
+        return False
+    pct = _pct_implicito(
+        liquidacion_general.sub_total,
+        liquidacion_visitas.cantidad_visitas,
+        uit_epoca,
+    )
+    tarifa = _tarifa_por_pct(pct)
+    if tarifa is None:
+        return False
+    if not command.dry_run:
+        liquidacion_visitas.porcentaje_uit = tarifa.porcentaje_uit
+        liquidacion_visitas.tarifa_aplicada = tarifa
+        if not liquidacion_visitas.categoria:
+            liquidacion_visitas.categoria = tarifa.categoria_visitas
+        liquidacion_visitas.save(
+            update_fields=[
+                "porcentaje_uit",
+                "tarifa_aplicada",
+                "categoria",
+                "updated_at",
+            ]
+        )
+    command._log(
+        f"[tarifa inferida] {liquidacion_general.expediente or ''} "
+        f"pct {pct} -> {tarifa.categoria_visitas}"
+    )
+    return True
+
+
+def _completar_desglose_de_legado(command, inspeccion, epoca) -> bool:
+    """Completa el desglose (% UIT + tarifa) de una liquidacion legacy.
+
+    La liquidacion puede no tener tarifa porque el legacy no trajo categoria
+    utilizable. Si su importe (ya valuado con el UIT de su epoca) implica un %
+    de UIT que cae exacto en una tarifa del catalogo, se asigna.
+    """
+    lg = inspeccion.liquidacion
+    liquidacion_visitas = LiquidacionPorCategoriaVisitas.objects.filter(
+        liquidacion_general=lg
+    ).first()
+    if liquidacion_visitas is None:
+        return False
+    return _completar_tarifa_inferida(
+        command, liquidacion_visitas, lg, epoca
+    )
+
+
 def _recalcular_solo_importes(command, data_path: Path) -> int:
     """Recalcula SOLO el importe de las liquidaciones ya importadas.
 
@@ -2338,6 +2424,16 @@ def _create_legacy_liquidations(
                             else None
                         ),
                     )
+                    if modo_calculo != ModoCalculoLiquidacion.TARIFA:
+                        # El legacy no trajo categoria utilizable: si el importe
+                        # implica un % de UIT que cae en una tarifa del catalogo,
+                        # se completa el desglose (el importe no cambia).
+                        _completar_tarifa_inferida(
+                            command,
+                            liquidacion_visitas,
+                            lg,
+                            _uit_vigente_en_fecha(row.fecha),
+                        )
 
                 inspector_created, inspector_status = _ensure_legacy_inspector(
                     command=command,

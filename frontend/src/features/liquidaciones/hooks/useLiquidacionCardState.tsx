@@ -15,6 +15,7 @@ import { formatDecimalPercent } from "@/utils/number-formatter";
 import {
   CalculoM2,
   CalculoPorcentaje,
+  CalculoVisitas,
 } from "../components/cards/CalculoDetail";
 import { DelegadosListBySpecialty } from "../components/DelegadosSection";
 import {
@@ -639,7 +640,24 @@ export const INSPECCION_OBRA_CONFIG: LiquidacionCardConfig<LiquidacionInspeccion
       liquidacion_tipo: item.liquidacion_tipo as never,
     }),
 
-    buildCalculoSlot: () => null,
+    buildCalculoSlot: (item) => {
+      const lt = item.liquidacion_tipo;
+      const lg = item.liquidacion_general;
+      // Sección específica de la card: la parte TÉCNICA de la IO (categoría,
+      // cantidad de visitas, % UIT, costo por visita e inspectores asignados),
+      // con la misma línea UI que "Tarifas aplicadas" y "Cálculo por m²".
+      return (
+        <CalculoVisitas
+          motor="visitas"
+          cantidadVisitas={lt.cantidad_visitas}
+          categoria={lt.categoria}
+          porcentajeUit={lt.porcentaje_uit}
+          uit={lg.uit?.valor}
+          inspectores={lt.inspectores as never}
+          formatCurrency={fmtCurrency}
+        />
+      );
+    },
     buildDelegadosSlot: () => null,
 
     buildEditFormModal: ({ item, open, onOpenChange, onSuccess }) => (

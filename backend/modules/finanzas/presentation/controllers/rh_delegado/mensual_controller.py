@@ -6,6 +6,7 @@ All delegation to FinanzasOrchestrator.
 """
 import uuid
 from ninja import Query, Path
+from ninja.errors import HttpError
 from ninja_extra import api_controller, route
 from ninja_extra.permissions import AllowAny
 from injector import inject
@@ -23,6 +24,7 @@ from modules.finanzas.presentation.schemas.finanzas_schemas import (
 )
 from modules.finanzas.domain.services.finanzas_orchestrator import FinanzasOrchestrator
 from modules.finanzas.presentation.presenters.finanzas_presenter import FinanzasPresenter
+from modules.liquidaciones.domain.constants import TipoLiquidacion
 
 
 @api_controller("/finanzas", tags=["Finanzas-RH-Delegado"], permissions=[AllowAny])
@@ -82,6 +84,14 @@ class RHDelegadoMensualController:
         municipalidad_id: uuid.UUID | None = Query(None, description="UUID de la municipalidad"),
         periodo: int | None = Query(None, ge=2000, le=2100, description="Año del periodo (e.g. 2026)"),
         mes: int | None = Query(None, ge=1, le=12, description="Mes (1-12)"),
+        tipo_liquidacion_codigo: str | None = Query(
+            None,
+            description=(
+                "Código del tipo de liquidación de la OPERATIVIDAD del delegado. "
+                "Opcional. Valores válidos: "
+                f"{', '.join(TipoLiquidacion.values)}"
+            ),
+        ),
         sin_paginacion: bool = Query(
             False,
             description=(
@@ -93,11 +103,32 @@ class RHDelegadoMensualController:
         """
         GET /finanzas/recibos-delegados — lista RecibosHonorariosDelegadoMensual con paginación.
 
-        Filtros: delegado_cip (CIP del ingeniero), municipalidad_id, periodo, mes.
+        Filtros: delegado_cip (CIP del ingeniero), municipalidad_id, periodo, mes,
+        tipo_liquidacion_codigo.
+
+        Semántica del filtro de tipo: OPERATIVIDAD
+        (`delegado_operacion__tipo_liquidacion__codigo`). El RH mensual no tiene
+        columna de tipo propia — su tipo vive en la operatividad del delegado.
+        OJO: el endpoint de DETALLE filtra el tipo desde la Liquidación (fuente),
+        porque una fila de detalle pertenece a una liquidación concreta; aquí la
+        cabecera del RH pertenece a una operatividad.
+
+        Si el filtro no tiene coincidencias la respuesta es 200 con `items`
+        vacío: "no hay datos" NO es un error. El 400 se reserva para un código
+        de tipo INVÁLIDO.
 
         Contrato 1A: Controlador sagrado — solo parsea entrada, llama orchestrator,
         retorna success_response formateado por presenter.
         """
+        if (
+            tipo_liquidacion_codigo is not None
+            and tipo_liquidacion_codigo not in TipoLiquidacion.values
+        ):
+            raise HttpError(
+                400,
+                f"tipo_liquidacion_codigo inválido. Valores válidos: {', '.join(TipoLiquidacion.values)}",
+            )
+
         domain_results, total = self.orchestrator.listar_rh_mensual_delegados_proceso(
             page=page,
             page_size=page_size,
@@ -105,6 +136,7 @@ class RHDelegadoMensualController:
             municipalidad_id=municipalidad_id,
             periodo=periodo,
             mes=mes,
+            tipo_liquidacion_codigo=tipo_liquidacion_codigo,
             sin_paginacion=sin_paginacion,
         )
         presented = FinanzasPresenter.present_rh_mensuales_delegado_list(

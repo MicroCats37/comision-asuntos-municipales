@@ -1,7 +1,7 @@
 /**
  * Hook para listar Recibos de Honorarios Mensuales con paginación.
  * Endpoint: GET /finanzas/recibos-delegados
- * Filtros: delegado_cip, municipalidad_id, periodo, mes
+ * Filtros: delegado_cip, municipalidad_id, periodo, mes, tipo_liquidacion_codigo
  */
 
 import { paginatedResponseSchema } from "@/features/liquidaciones/schemas/liquidacion-base.schema";
@@ -21,6 +21,11 @@ interface UseRecibosDelegadosProps {
   municipalidadId?: string;
   periodo?: number;
   mes?: number;
+  /**
+   * Código del tipo de liquidación de la OPERATIVIDAD del delegado.
+   * El backend filtra por `delegado_operacion__tipo_liquidacion__codigo`.
+   */
+  tipoLiquidacionCodigo?: string;
   enabled?: boolean;
   /**
    * Pide el conjunto completo filtrado en una sola respuesta (sin paginación).
@@ -36,6 +41,7 @@ export function useRecibosDelegados({
   municipalidadId,
   periodo,
   mes,
+  tipoLiquidacionCodigo,
   enabled = true,
   sinPaginacion = false,
 }: UseRecibosDelegadosProps = {}) {
@@ -48,6 +54,9 @@ export function useRecibosDelegados({
   if (municipalidadId) params.municipalidad_id = municipalidadId;
   if (periodo) params.periodo = periodo;
   if (mes) params.mes = mes;
+  if (tipoLiquidacionCodigo) {
+    params.tipo_liquidacion_codigo = tipoLiquidacionCodigo;
+  }
 
   const query = useApiQuery({
     queryKey: [
@@ -59,6 +68,7 @@ export function useRecibosDelegados({
       municipalidadId,
       periodo,
       mes,
+      tipoLiquidacionCodigo,
     ],
     url: "/finanzas/recibos-delegados",
     schema: paginatedSchema,

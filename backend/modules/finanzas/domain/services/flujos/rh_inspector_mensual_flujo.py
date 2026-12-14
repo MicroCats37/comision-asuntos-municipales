@@ -242,6 +242,7 @@ class RHInspectorMensualCotizarFlujo:
         payload: RHInspectorCotizarIn,
         exclude_recibo_mensual_id=None,
         escala_override=None,
+        allow_existing_io_inspector: bool = False,
     ) -> RHInspectorCotizarResult:
         """
         Valida y calcula el RH mensual sin guardar nada.
@@ -322,6 +323,12 @@ class RHInspectorMensualCotizarFlujo:
 
             # 5. Validar que la IO pertenece al inspector
             li = self.core.get_liquidacion_inspector(lcv.id, inspector.id)
+            if not li and allow_existing_io_inspector:
+                asignaciones = self.core.list_liquidaciones_inspector_por_categoria_visitas(
+                    lcv.id
+                )
+                if len(asignaciones) == 1:
+                    li = asignaciones[0]
             if not li:
                 raise HttpError(
                     400,
@@ -541,7 +548,11 @@ class RHInspectorMensualCrearFlujo:
         self.cotizar_flujo = cotizar_flujo
 
     @transaction.atomic
-    def crear(self, payload: RHInspectorCotizarIn) -> RHInspectorCotizarResult:
+    def crear(
+        self,
+        payload: RHInspectorCotizarIn,
+        allow_existing_io_inspector: bool = False,
+    ) -> RHInspectorCotizarResult:
         """
         Cotiza, crea la maestra + detalles, y actualiza el registro de pago.
 
@@ -558,7 +569,10 @@ class RHInspectorMensualCrearFlujo:
                                desde cotizar_flujo.cotizar().
         """
         # 1. Calcular (reutiliza la lógica de cotizar, que valida todo)
-        resultado = self.cotizar_flujo.cotizar(payload)
+        resultado = self.cotizar_flujo.cotizar(
+            payload,
+            allow_existing_io_inspector=allow_existing_io_inspector,
+        )
 
         # 2. Derivar inspector_operacion_id de los items seleccionados.
         #    Si todos los LiquidacionInspector tienen el mismo inspector_operacion_id, usarlo.
@@ -577,11 +591,16 @@ class RHInspectorMensualCrearFlujo:
         # Validación: sin mezcla de operaciones distintas
         non_null_ops = {op for op in inspector_operacion_ids if op is not None}
         if len(non_null_ops) > 1:
-            raise HttpError(
-                409,
-                f"No se puede crear un RH mensual con operaciones diferentes: {non_null_ops}. "
-                "Seleccione items de la misma operación o cree RH separados por operación.",
-            )
+            if not allow_existing_io_inspector:
+                raise HttpError(
+                    409,
+                    f"No se puede crear un RH mensual con operaciones diferentes: {non_null_ops}. "
+                    "Seleccione items de la misma operación o cree RH separados por operación.",
+                )
+            # Legacy imports preserve the existing IO-inspector links. A source
+            # workbook can therefore span old operativities; its historical RH
+            # must not be falsely assigned to just one of them.
+            non_null_ops = set()
 
         # Extraer el valor único (o None para todo-legacy)
         inspector_operacion_id: str | None = next(iter(non_null_ops)) if non_null_ops else None

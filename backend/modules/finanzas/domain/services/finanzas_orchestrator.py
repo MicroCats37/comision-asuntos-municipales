@@ -868,6 +868,7 @@ class FinanzasOrchestrator:
         municipalidad_id: uuid.UUID | None = None,
         periodo: int | None = None,
         mes: int | None = None,
+        tipo_liquidacion_codigo: str | None = None,
         sin_paginacion: bool = False,
     ) -> tuple[list[RHDelegadoMensualListItemResult], int]:
         """
@@ -878,6 +879,8 @@ class FinanzasOrchestrator:
         - municipalidad_id: UUID de la municipalidad (delegado_operacion__municipalidad_id)
         - periodo: Año del periodo (e.g. 2026)
         - mes: Mes (1-12)
+        - tipo_liquidacion_codigo: Código del tipo de liquidación de la
+          OPERATIVIDAD (delegado_operacion__tipo_liquidacion__codigo)
 
         Delega al RHDelegadoMensualListFlujo si está disponible;
         fallback a implementación local para backward-compatibilidad con tests.
@@ -890,6 +893,7 @@ class FinanzasOrchestrator:
                 municipalidad_id=municipalidad_id,
                 periodo=periodo,
                 mes=mes,
+                tipo_liquidacion_codigo=tipo_liquidacion_codigo,
                 sin_paginacion=sin_paginacion,
             )
         # Fallback inline para tests que instancian sin DI
@@ -914,6 +918,22 @@ class FinanzasOrchestrator:
             municipalidad_id=municipalidad_id,
             periodo=periodo,
             mes=mes,
+            tipo_liquidacion_codigo=tipo_liquidacion_codigo,
+            sin_paginacion=sin_paginacion,
+        )
+        # UNA query para las TASAS de todos los tipos presentes (evita el N+1
+        # de get_tasa_delegado_vigente() por RH).
+        tipo_ids = {
+            r.delegado_operacion.tipo_liquidacion_id
+            for r in ORM_objects
+            if r.delegado_operacion_id
+            and r.delegado_operacion
+            and r.delegado_operacion.tipo_liquidacion_id
+        }
+        tasas_por_tipo = (
+            self.core.get_tasas_delegado_vigentes_por_tipo(list(tipo_ids))
+            if tipo_ids
+            else {}
         )
         results: list[RHDelegadoMensualListItemResult] = []
         for r in ORM_objects:
@@ -922,7 +942,7 @@ class FinanzasOrchestrator:
             tipo_liquidacion = operacion.tipo_liquidacion if operacion else None
             tasas = None
             if tipo_liquidacion is not None:
-                tasas = self.core.get_tasa_delegado_vigente(tipo_liquidacion)
+                tasas = tasas_por_tipo.get(tipo_liquidacion.id)
             detalles: list[RHDelegadoMensualDetalleResult] = []
             for d in r.detalles.all():
                 ld = d.liquidacion_delegado

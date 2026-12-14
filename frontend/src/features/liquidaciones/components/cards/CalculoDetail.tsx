@@ -131,42 +131,119 @@ export interface CalculoVisitasProps {
   motor: "visitas";
   cantidadVisitas?: number | null;
   categoria?: string | null;
+  /** % UIT de la liquidación (fracción, como en el modal de detalle). */
+  porcentajeUit?: number | null;
+  /** Valor del UIT vigente (S/) — deriva el costo por visita. */
+  uit?: number | null;
   inspectores?: Array<{
     perfil_ingeniero?: { nombre_completo?: string; cip?: string };
+    categoria?: string | null;
   }>;
   formatCurrency: (v: number | null | undefined) => string;
 }
 
+/**
+ * Inspección de Obra — sección específica de la card.
+ *
+ * Muestra la parte TÉCNICA de la IO: categoría, cantidad de visitas, % UIT,
+ * costo por visita y los inspectores asignados.
+ *
+ * Es el bloque equivalente a "Tarifas aplicadas" (Edificaciones) y "Cálculo
+ * por m²" (HU/MS): mantiene la misma línea UI en todas las cards. No
+ * reutiliza la sección del modal "Ver detalle" — esa muestra además la
+ * parte financiera (continuidad y registros de pago).
+ */
 export function CalculoVisitas({
   cantidadVisitas,
   categoria,
+  porcentajeUit,
+  uit,
   inspectores,
+  formatCurrency,
 }: CalculoVisitasProps) {
-  const items: Array<{ label: string; value: string }> = [];
+  const items: Array<{ label: string; value: React.ReactNode }> = [];
+
+  if (categoria) {
+    items.push({
+      label: "Categoría",
+      value: (
+        <span className="inline-flex items-center rounded bg-secondary px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-secondary-foreground">
+          {categoria}
+        </span>
+      ),
+    });
+  }
   if (cantidadVisitas != null) {
     items.push({
-      label: "Cantidad de visitas",
+      label: "Cant. Visitas",
       value: `${cantidadVisitas}`,
     });
   }
-  if (categoria) {
-    items.push({ label: "Categoría", value: categoria });
+  if (porcentajeUit != null) {
+    items.push({
+      label: "% UIT",
+      value: `${porcentajeUit.toLocaleString("es-PE", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 4,
+      })}%`,
+    });
   }
-  const inspector = inspectores?.[0]?.perfil_ingeniero;
-  if (inspector?.nombre_completo) {
-    items.push({ label: "Inspector", value: inspector.nombre_completo });
+  const costoPorVisita =
+    uit != null && porcentajeUit != null ? uit * porcentajeUit : null;
+  if (costoPorVisita != null) {
+    items.push({
+      label: "Costo / Visita",
+      value: formatCurrency(costoPorVisita),
+    });
   }
-  if (inspector?.cip) {
-    items.push({ label: "CIP", value: inspector.cip });
-  }
+
+  const inspectoresList = inspectores ?? [];
 
   return (
     <CalculoDetailLayout
       icon={<User />}
       titulo="Cálculo de visitas"
-      subtitulo="Inspección de obra"
+      subtitulo="Categoría, visitas e inspectores"
       items={items}
-    />
+    >
+      {/* Inspectores asignados */}
+      <div className="px-3.5 py-3 border-t" style={{ borderColor: "#edcfd1" }}>
+        <div className="flex items-center gap-2">
+          <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">
+            Inspectores asignados
+          </span>
+          <span className="inline-flex items-center justify-center h-4 min-w-4 px-1 rounded-full bg-muted text-[9px] font-bold text-muted-foreground">
+            {inspectoresList.length}
+          </span>
+        </div>
+        {inspectoresList.length > 0 ? (
+          <div className="mt-2 divide-y" style={{ borderColor: "#edcfd1" }}>
+            {inspectoresList.map((inspector, index) => (
+              <div
+                key={inspector.perfil_ingeniero?.cip ?? index}
+                className="flex items-center justify-between gap-3 py-1.5"
+              >
+                <span className="text-xs font-semibold text-neutral-900 truncate">
+                  {inspector.perfil_ingeniero?.nombre_completo ?? "—"}
+                </span>
+                <span className="flex items-center gap-3 shrink-0">
+                  <span className="text-[11px] font-mono text-primary">
+                    {inspector.perfil_ingeniero?.cip ?? "—"}
+                  </span>
+                  <span className="text-[10px] uppercase font-bold text-muted-foreground min-w-16 text-right">
+                    Cat. {inspector.categoria ?? categoria ?? "—"}
+                  </span>
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="mt-2 text-[11px] italic text-muted-foreground">
+            Sin inspectores asignados
+          </p>
+        )}
+      </div>
+    </CalculoDetailLayout>
   );
 }
 
@@ -176,7 +253,12 @@ interface CalculoDetailLayoutProps {
   icon: React.ReactNode;
   titulo: string;
   subtitulo: string;
-  items: Array<{ label: string; value: string }>;
+  items: Array<{ label: string; value: React.ReactNode }>;
+  /**
+   * Contenido extra a ancho completo DEBAJO de la grilla de items.
+   * Lo usa Inspección de Obra para la lista de inspectores asignados.
+   */
+  children?: React.ReactNode;
 }
 
 /**
@@ -193,6 +275,7 @@ function CalculoDetailLayout({
   titulo,
   subtitulo,
   items,
+  children,
 }: CalculoDetailLayoutProps) {
   return (
     <section
@@ -255,6 +338,9 @@ function CalculoDetailLayout({
           </div>
         ))
       )}
+
+      {/* Contenido extra a ancho completo (inspectores de IO). */}
+      {children}
     </section>
   );
 }

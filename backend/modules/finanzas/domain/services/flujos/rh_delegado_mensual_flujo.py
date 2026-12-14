@@ -16,6 +16,7 @@ from injector import inject
 from ninja.errors import HttpError
 
 from core.exceptions import NotFoundError
+from modules.finanzas.domain.models.tasa_delegado import TasaDelegado
 
 from modules.finanzas.domain.services.finanzas_core_service import (
     FinanzasCoreService,
@@ -763,6 +764,7 @@ class RHDelegadoMensualListFlujo:
         municipalidad_id: uuid.UUID | None = None,
         periodo: int | None = None,
         mes: int | None = None,
+        tipo_liquidacion_codigo: str | None = None,
         sin_paginacion: bool = False,
     ) -> tuple[list[RHDelegadoMensualListItemResult], int]:
         """
@@ -775,6 +777,10 @@ class RHDelegadoMensualListFlujo:
             municipalidad_id: Filter by delegado_operacion.municipalidad_id.
             periodo: Filter by año (from recibo monthly header).
             mes: Filter by mes (1-12).
+            tipo_liquidacion_codigo: Filter por el tipo de liquidación de la
+                OPERATIVIDAD (delegado_operacion__tipo_liquidacion__codigo).
+                El RH mensual no tiene columna de tipo propia: su tipo vive en
+                la operatividad del delegado.
             sin_paginacion: Devuelve el conjunto completo filtrado en una sola
                 respuesta (sin paginación).
 
@@ -791,16 +797,44 @@ class RHDelegadoMensualListFlujo:
             municipalidad_id=municipalidad_id,
             periodo=periodo,
             mes=mes,
+            tipo_liquidacion_codigo=tipo_liquidacion_codigo,
             sin_paginacion=sin_paginacion,
         )
 
+        # UNA query para las TASAS de todos los tipos presentes en el página.
+        # Antes se llamaba get_tasa_delegado_vigente() por RH (N+1) — y era
+        # peor al filtrar por un tipo, porque todas las filas comparten el mismo
+        # tipo y se consultaba la misma tasa N veces.
+        tasas_por_tipo = self._cargar_tasas_vigentes_por_tipo(ORM_objects)
+
         results: list[RHDelegadoMensualListItemResult] = [
-            self._build_rh_mensual_delegado_result(r) for r in ORM_objects
+            self._build_rh_mensual_delegado_result(r, tasas_por_tipo)
+            for r in ORM_objects
         ]
         return results, total
 
+    def _cargar_tasas_vigentes_por_tipo(
+        self, recibos
+    ) -> dict[uuid.UUID, TasaDelegado]:
+        """
+        Tasas vigentes de todos los tipos presentes en `recibos`, en UNA query.
+
+        Los tipos se leen de la operatividad (ya viene en select_related, así
+        que no hay query extra) y se piden juntos al core service.
+        """
+        tipo_ids = {
+            r.delegado_operacion.tipo_liquidacion_id
+            for r in recibos
+            if r.delegado_operacion_id
+            and r.delegado_operacion
+            and r.delegado_operacion.tipo_liquidacion_id
+        }
+        if not tipo_ids:
+            return {}
+        return self.core.get_tasas_delegado_vigentes_por_tipo(list(tipo_ids))
+
     def _build_rh_mensual_delegado_result(
-        self, recibo_mensual
+        self, recibo_mensual, tasas_por_tipo: dict | None = None
     ) -> RHDelegadoMensualListItemResult:
         """
         Build RHDelegadoMensualListItemResult from ORM object.
@@ -823,7 +857,12 @@ class RHDelegadoMensualListFlujo:
         tipo_liquidacion = operacion.tipo_liquidacion if operacion else None
         tasas = None
         if tipo_liquidacion is not None:
-            tasas = self.core.get_tasa_delegado_vigente(tipo_liquidacion)
+            if tasas_por_tipo is not None:
+                # Ruta rápida: la tasa ya viene resuelta en el mapa por tipo.
+                tasas = tasas_por_tipo.get(tipo_liquidacion.id)
+            else:
+                # Backward-compat: llamada directa (una query por RH).
+                tasas = self.core.get_tasa_delegado_vigente(tipo_liquidacion)
 
         detalles: list[RHDelegadoMensualDetalleResult] = []
         for d in recibo_mensual.detalles.all():

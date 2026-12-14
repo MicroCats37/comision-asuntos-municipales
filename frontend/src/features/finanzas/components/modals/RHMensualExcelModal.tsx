@@ -19,6 +19,7 @@
  * El listado principal NO cambia: sigue paginado y con filtros opcionales.
  */
 import {
+  Briefcase,
   Building2,
   Calculator,
   Calendar,
@@ -39,6 +40,7 @@ import {
   RhMensualModalShell,
   type RhModalStep,
 } from "@/features/finanzas/components/modals/RhMensualModalShell";
+import { TIPOS_LIQUIDACION_DELEGADO } from "@/features/finanzas/constants/tipos-liquidacion";
 import { useRecibosDelegados } from "@/features/finanzas/hooks/useRecibosDelegados";
 import { useRecibosInspectores } from "@/features/finanzas/hooks/useRecibosInspectores";
 import {
@@ -112,7 +114,16 @@ export function RHMensualExcelModal({
   const [mes, setMes] = useState<string>("");
   const [cip, setCip] = useState<string>("");
   const [municipalidadId, setMunicipalidadId] = useState<string>("");
+  const [tipoCodigo, setTipoCodigo] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
+
+  /**
+   * Un filtro GLOBAL (municipalidad o tipo de liquidación) desplaza al
+   * particular: al elegirlo, el "CIP del Delegado" se BORRA (no se bloquea —
+   * el campo sigue editable). La regla es unidireccional: el CIP nunca borra
+   * ni bloquea los filtros globales.
+   */
+  const cipBloqueado = Boolean(municipalidadId || tipoCodigo);
 
   const { data: municipalidades = [], isLoading: isLoadingMunicipalidades } =
     useMunicipalidades();
@@ -125,8 +136,9 @@ export function RHMensualExcelModal({
   const consultaDelegados = useRecibosDelegados({
     periodo: hayPeriodo ? periodoNum : undefined,
     mes: hayMes ? mesNum : undefined,
-    delegadoCip: cip.trim() || undefined,
+    delegadoCip: cipBloqueado ? undefined : cip.trim() || undefined,
     municipalidadId: municipalidadId || undefined,
+    tipoLiquidacionCodigo: esDelegados ? tipoCodigo || undefined : undefined,
     enabled: step === 2 && hayPeriodo && hayMes,
     sinPaginacion: true,
   });
@@ -181,6 +193,7 @@ export function RHMensualExcelModal({
     setMes("");
     setCip("");
     setMunicipalidadId("");
+    setTipoCodigo("");
     setError(null);
   }, []);
 
@@ -301,7 +314,7 @@ export function RHMensualExcelModal({
     >
       {step === 1 ? (
         <div className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <SearchableSelect
               id="rh-mensual-excel-periodo"
               label="Año *"
@@ -314,7 +327,7 @@ export function RHMensualExcelModal({
               placeholder="Buscar año..."
               icon={Calendar}
               showLabel
-              className="[--input-height:40px] [&_button]:rounded-xl [&_button]:font-semibold"
+              className="[--input-height:40px] [&_button]:w-full [&_button]:rounded-xl [&_button]:font-semibold"
             />
 
             <SearchableSelect
@@ -329,7 +342,7 @@ export function RHMensualExcelModal({
               placeholder="Buscar mes..."
               icon={Hash}
               showLabel
-              className="[--input-height:40px] [&_button]:rounded-xl [&_button]:font-semibold"
+              className="[--input-height:40px] [&_button]:w-full [&_button]:rounded-xl [&_button]:font-semibold"
             />
           </div>
 
@@ -352,25 +365,48 @@ export function RHMensualExcelModal({
           </div>
 
           {esDelegados && (
-            <SearchableSelect
-              id="rh-mensual-excel-municipalidad"
-              label="Municipalidad"
-              value={municipalidadId || null}
-              onValueChange={(v) => setMunicipalidadId(v ?? "")}
-              options={municipalidades.map((m) => ({
-                value: m.id,
-                label: m.codigo ? `${m.codigo} - ${m.nombre}` : m.nombre,
-              }))}
-              placeholder={
-                isLoadingMunicipalidades
-                  ? "Cargando municipalidades..."
-                  : "Buscar municipalidad..."
-              }
-              icon={Building2}
-              disabled={isLoadingMunicipalidades}
-              showLabel
-              className="[--input-height:40px] [&_button]:rounded-xl [&_button]:font-semibold"
-            />
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <SearchableSelect
+                id="rh-mensual-excel-municipalidad"
+                label="Municipalidad"
+                value={municipalidadId || null}
+                onValueChange={(v) => {
+                  setMunicipalidadId(v ?? "");
+                  if (v) setCip("");
+                }}
+                options={municipalidades.map((m) => ({
+                  value: m.id,
+                  label: m.codigo ? `${m.codigo} - ${m.nombre}` : m.nombre,
+                }))}
+                placeholder={
+                  isLoadingMunicipalidades
+                    ? "Cargando municipalidades..."
+                    : "Buscar municipalidad..."
+                }
+                icon={Building2}
+                disabled={isLoadingMunicipalidades}
+                showLabel
+                className="[--input-height:40px] [&_button]:w-full [&_button]:rounded-xl [&_button]:font-semibold"
+              />
+
+              <SearchableSelect
+                id="rh-mensual-excel-tipo-liquidacion"
+                label="Tipo de Liquidación"
+                value={tipoCodigo || null}
+                onValueChange={(v) => {
+                  setTipoCodigo(v ?? "");
+                  if (v) setCip("");
+                }}
+                options={TIPOS_LIQUIDACION_DELEGADO.map((t) => ({
+                  value: t.codigo,
+                  label: t.label,
+                }))}
+                placeholder="Buscar tipo de liquidación..."
+                icon={Briefcase}
+                showLabel
+                className="[--input-height:40px] [&_button]:w-full [&_button]:rounded-xl [&_button]:font-semibold"
+              />
+            </div>
           )}
         </div>
       ) : (
