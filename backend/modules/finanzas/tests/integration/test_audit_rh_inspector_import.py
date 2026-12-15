@@ -339,14 +339,20 @@ def _estado_db(corruptas: bool = False) -> dict:
         recibos[-1].descuento = Decimal("0.00")
         recibos[-1].honorarios = Decimal("0.00")
 
+    pagos_apertura = [
+        _pago(f"apertura-{i}", f"lcv-ap{i}", None, 16 if i < 5 else 15)
+        for i in range(253)
+    ]
+    pagos_apertura.extend(
+        _pago(f"apertura-confirmada-{i}", f"lcv-confirmada-{i}", None, visitas)
+        for i, visitas in enumerate((18, 2, 5, 9, 11, 2, 4, 3, 1))
+    )
+
     return {
         "recibos": recibos,
         "detalles": detalles,
         "pagos_con_recibo": pagos,
-        "pagos_apertura": [
-            _pago(f"apertura-{i}", f"lcv-ap{i}", None, 16 if i < 5 else 15)
-            for i in range(253)
-        ],
+        "pagos_apertura": pagos_apertura,
         "pagos_por_detalle": pagos_por_detalle,
         "comprobantes_por_general": {
             d.liquidacion_por_categoria_visitas.liquidacion_general.id: [
@@ -367,10 +373,10 @@ def _estado_db(corruptas: bool = False) -> dict:
         "bruto_total": sum((r.sub_total for r in recibos), Decimal(0)),
         "descuento_total": sum((r.descuento for r in recibos), Decimal(0)),
         "honorarios_total": sum((r.honorarios for r in recibos), Decimal(0)),
-        "saldos_apertura_registros": 253,
-        "saldos_apertura_visitas": 5 * 16 + 248 * 15,
+        "saldos_apertura_registros": len(pagos_apertura),
+        "saldos_apertura_visitas": sum(p.inspecciones_pagadas for p in pagos_apertura),
         "multiinspector_io": 0,
-        "inspector_operacion_total": 315,
+        "inspector_operacion_total": 313,
         "pagos_duplicados": 0,
         "inspectores_distintos": len({r.inspector.id for r in recibos}),
         "cip_distintos": len({r.inspector.perfil_ingeniero.cip for r in recibos}),

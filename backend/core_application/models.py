@@ -105,12 +105,19 @@ class AutoNumeroModel(models.Model):
         abstract = True
 
     def get_autonumero_queryset(self):
-        """Return the records that participate in this model's sequence."""
+        """Return the records that participate in this model's sequence.
+
+        Eliminated liquidations are excluded because ``eliminar_liquidacion``
+        releases their ``numero`` (sets it to NULL); keeping them would make
+        the sequence read an already-freed number.
+        """
         queryset = self.__class__.objects.all()
         legacy_lookup = getattr(self, "autonumero_legacy_lookup", None)
         if legacy_lookup:
             queryset = queryset.filter(**{legacy_lookup: False})
-        return queryset
+            parent = legacy_lookup.split("__")[0]
+            queryset = queryset.filter(**{f"{parent}__eliminado": False})
+        return queryset.exclude(numero__isnull=True)
 
     def save(self, *args, **kwargs):
         """Auto-increment `numero` to the next sequential value on first save."""
@@ -119,11 +126,9 @@ class AutoNumeroModel(models.Model):
             and getattr(self, "numero", None) is None
             and not getattr(self, "_skip_autonumero", False)
         ):
-            last = (
-                self.get_autonumero_queryset()
-                .order_by("numero")
-                .values_list("numero", flat=True)
-                .last()
-            )
+            # Max() ignores NULL, so a released numero can never win.
+            last = self.get_autonumero_queryset().aggregate(
+                models.Max("numero")
+            )["numero__max"]
             self.numero = (last or 0) + 1
         super().save(*args, **kwargs)

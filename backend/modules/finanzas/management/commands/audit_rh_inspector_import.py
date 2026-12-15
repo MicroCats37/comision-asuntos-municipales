@@ -89,10 +89,14 @@ ESPERADO = {
     "bruto_total": Decimal("281331.20"),
     "descuento_total": Decimal("48532.87"),
     "honorarios_total": Decimal("232798.33"),
-    "saldos_apertura_registros": 253,
-    "saldos_apertura_visitas": 3800,
+    # Incluye los 9 saldos históricos confirmados después de la recreación:
+    # 55 visitas previas sobre las IO identificadas por el usuario.
+    "saldos_apertura_registros": 262,
+    "saldos_apertura_visitas": 3855,
     "multiinspector_io": 0,
-    "inspector_operacion_total": 315,
+    # 313 tras eliminar las 2 operatividades de los inspectores duplicados
+    # (CIP 13648 y 18108) que se borraron por ser réplicas sin uso.
+    "inspector_operacion_total": 313,
     "pagos_duplicados": 0,
     "equivalencia_filas": 3448,
     "pendientes_filas": 131,
